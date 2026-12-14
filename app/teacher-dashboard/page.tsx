@@ -19,6 +19,8 @@ import {
   Class,
   addClassSession,
   generateClassId,
+  saveAttendanceRecord,
+  getAllAttendanceRecords,
 } from "@/data/mockData";
 import { QRCodeSVG } from "qrcode.react";
 import { format, parseISO } from "date-fns";
@@ -38,6 +40,7 @@ export default function TeacherDashboardPage() {
   const [exportEndDate, setExportEndDate] = useState(format(new Date(), "yyyy-MM-dd"));
   const [showExportModal, setShowExportModal] = useState(false);
   const [showCreateForm, setShowCreateForm] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -48,6 +51,20 @@ export default function TeacherDashboardPage() {
       }
       const foundTeacher = mockTeachers.find((t) => t.id === storedTeacherId);
       setTeacher(foundTeacher || null);
+
+      const handleStorage = (e: StorageEvent) => {
+        if (e.key === "rollcall_dynamic_classes" || e.key === "rollcall_dynamic_attendance") {
+          setRefreshKey((prev) => prev + 1);
+        }
+      };
+      window.addEventListener("storage", handleStorage);
+      const interval = setInterval(() => {
+        setRefreshKey((prev) => prev + 1);
+      }, 5000);
+      return () => {
+        window.removeEventListener("storage", handleStorage);
+        clearInterval(interval);
+      };
     }
   }, [router]);
 
@@ -101,34 +118,31 @@ export default function TeacherDashboardPage() {
   const handleSaveAttendance = () => {
     if (!editingRecord) return;
 
-    // Update the record in our mock data
+    // Save the updated record to localStorage so it persists across reloads and views
     const finalReason = editReason === "Other (specify)" ? editReasonOther : editReason;
+    const allRecords = getAllAttendanceRecords();
+    const existingRecord = allRecords.find((r) => r.id === editingRecord.id);
 
-    // Check if record already exists
-    const existingIndex = mockAttendanceRecords.findIndex(r => r.id === editingRecord.id);
+    const updatedRecord: AttendanceRecord = existingRecord
+      ? {
+          ...existingRecord,
+          status: editStatus,
+          reason: finalReason,
+          markedBy: "teacher",
+          editedBy: teacher.id,
+          editedAt: new Date().toISOString(),
+        }
+      : {
+          ...editingRecord,
+          status: editStatus,
+          reason: finalReason,
+          markedBy: "teacher",
+          editedBy: teacher.id,
+          editedAt: new Date().toISOString(),
+        };
 
-    if (existingIndex >= 0) {
-      // Update existing record
-      mockAttendanceRecords[existingIndex] = {
-        ...mockAttendanceRecords[existingIndex],
-        status: editStatus,
-        reason: finalReason,
-        markedBy: "teacher", // Since teacher is editing it
-        editedBy: teacher.id,
-        editedAt: new Date().toISOString()
-      };
-    } else {
-      // Create new record (for previously absent students with no record)
-      const newRecord: AttendanceRecord = {
-        ...editingRecord,
-        status: editStatus,
-        reason: finalReason,
-        markedBy: "teacher",
-        editedBy: teacher.id,
-        editedAt: new Date().toISOString()
-      };
-      mockAttendanceRecords.push(newRecord);
-    }
+    saveAttendanceRecord(updatedRecord);
+    setRefreshKey((prev) => prev + 1);
 
     // Force UI refresh by cycling the selected subject or just closing modal
     // In a real app with SWR/TanStack Query, we'd invalidate queries.
@@ -1137,8 +1151,8 @@ function CreateSessionForm({
           <button
             type="button"
             onClick={() => {
-              if (!subject.trim() || !date || !startTime || duration < 15 || selectedStudents.length === 0) {
-                alert("Please fill in all required fields and select at least one student.");
+              if (!subject.trim() || !date || !startTime || !duration || isNaN(duration) || duration < 15 || selectedStudents.length === 0) {
+                alert("Please fill in all required fields (duration at least 15 minutes) and select at least one student.");
                 return;
               }
               onSubmit({

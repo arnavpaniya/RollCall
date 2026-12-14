@@ -1048,7 +1048,7 @@ export function getUpcomingClasses(): Class[] {
 
 // Helper function to get attendance percentage by subject for a student
 export function getAttendancePercentageBySubject(studentId: string): { subject: string; percentage: number; present: number; total: number }[] {
-  const studentRecords = mockAttendanceRecords.filter((record) => record.studentId === studentId);
+  const studentRecords = getAllAttendanceRecords().filter((record) => record.studentId === studentId);
   const subjectMap = new Map<string, { present: number; total: number }>();
 
   // Count attendance for each subject
@@ -1087,17 +1087,17 @@ export function isStudentEnrolledInClass(studentId: string, classId: string): bo
 
 // Helper function to get attendance records for a specific class
 export function getAttendanceForClass(classId: string): AttendanceRecord[] {
-  return mockAttendanceRecords.filter((record) => record.classId === classId);
+  return getAllAttendanceRecords().filter((record) => record.classId === classId);
 }
 
 // Helper function to get attendance records for a subject (all sessions)
 export function getAttendanceForSubject(subject: string): AttendanceRecord[] {
-  return mockAttendanceRecords.filter((record) => record.subject === subject);
+  return getAllAttendanceRecords().filter((record) => record.subject === subject);
 }
 
 // Helper function to get attendance records by date range
 export function getAttendanceByDateRange(startDate: string, endDate: string): AttendanceRecord[] {
-  return mockAttendanceRecords.filter((record) => {
+  return getAllAttendanceRecords().filter((record) => {
     return record.date >= startDate && record.date <= endDate;
   });
 }
@@ -1111,12 +1111,12 @@ export function getAttendanceDatesForSubject(subject: string): string[] {
 
 // Helper function to get attendance records for a specific student
 export function getAttendanceForStudent(studentId: string): AttendanceRecord[] {
-  return mockAttendanceRecords.filter((record) => record.studentId === studentId);
+  return getAllAttendanceRecords().filter((record) => record.studentId === studentId);
 }
 
 // Helper function to get attendance records for a student by subject
 export function getStudentAttendanceBySubject(studentId: string, subject: string): AttendanceRecord[] {
-  return mockAttendanceRecords.filter((record) => record.studentId === studentId && record.subject === subject);
+  return getAllAttendanceRecords().filter((record) => record.studentId === studentId && record.subject === subject);
 }
 
 // Helper function to get recent attendance records for a student
@@ -1252,5 +1252,50 @@ export function getUpcomingClassesAll(): Class[] {
 // Generate a unique class ID
 export function generateClassId(): string {
   return `C_DYN_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+}
+
+// ========== Dynamic Attendance Management (localStorage) ==========
+const DYNAMIC_ATTENDANCE_KEY = "rollcall_dynamic_attendance";
+
+export function getDynamicAttendanceRecords(): AttendanceRecord[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const stored = localStorage.getItem(DYNAMIC_ATTENDANCE_KEY);
+    if (!stored) return [];
+    return JSON.parse(stored);
+  } catch (error) {
+    console.error("Error reading dynamic attendance:", error);
+    return [];
+  }
+}
+
+export function saveAttendanceRecord(record: AttendanceRecord): void {
+  if (typeof window === "undefined") return;
+  try {
+    const existing = getDynamicAttendanceRecords();
+    const index = existing.findIndex(
+      (r) =>
+        r.id === record.id ||
+        (r.classId === record.classId && r.studentId === record.studentId && r.date === record.date)
+    );
+    if (index >= 0) {
+      existing[index] = record;
+    } else {
+      existing.push(record);
+    }
+    localStorage.setItem(DYNAMIC_ATTENDANCE_KEY, JSON.stringify(existing));
+  } catch (error) {
+    console.error("Error saving attendance record:", error);
+  }
+}
+
+export function getAllAttendanceRecords(): AttendanceRecord[] {
+  const dynamicRecords = getDynamicAttendanceRecords();
+  if (dynamicRecords.length === 0) return mockAttendanceRecords;
+
+  const merged = new Map<string, AttendanceRecord>();
+  mockAttendanceRecords.forEach((r) => merged.set(r.id, r));
+  dynamicRecords.forEach((r) => merged.set(r.id, r));
+  return Array.from(merged.values());
 }
 

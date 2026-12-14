@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import {
     getAllClasses,
     mockStudents,
-    mockAttendanceRecords,
+    saveAttendanceRecord,
     AttendanceRecord
 } from "@/data/mockData";
 import { format } from "date-fns";
@@ -67,14 +67,14 @@ function MarkAttendanceContent() {
                     studentUSN: studentDetails.usn,
                     teacherId: classDetails.teacherId,
                     teacherName: classDetails.teacherName,
-                    date: new Date().toISOString().split('T')[0],
+                    date: format(new Date(), "yyyy-MM-dd"),
                     time: format(new Date(), "HH:mm"),
                     status: attendanceStatus,
                     markedBy: "student",
                     reason: reason
                 };
 
-                mockAttendanceRecords.push(newRecord);
+                saveAttendanceRecord(newRecord);
 
                 setStatus("success");
                 setMessage(attendanceStatus === "present"

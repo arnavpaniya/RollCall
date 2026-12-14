@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import Navigation from "@/components/Navigation";
 import { Html5QrcodeScanner } from "html5-qrcode";
-import { mockStudents, findClassByQRCode, isClassQRCodeValid, mockAttendanceRecords, getAllClasses } from "@/data/mockData";
+import { mockStudents, findClassByQRCode, isClassQRCodeValid, getAllAttendanceRecords, saveAttendanceRecord, getAllClasses, AttendanceRecord } from "@/data/mockData";
 import { format, parseISO } from "date-fns";
 
 export default function ScanPage() {
@@ -25,11 +25,12 @@ export default function ScanPage() {
       }
 
       // Check if already marked attendance for this class today
-      const existingRecord = mockAttendanceRecords.find(
+      const todayStr = format(new Date(), "yyyy-MM-dd");
+      const existingRecord = getAllAttendanceRecords().find(
         (record) =>
           record.classId === classData.id &&
           record.studentId === student.id &&
-          record.date === format(new Date(), "yyyy-MM-dd")
+          record.date === todayStr
       );
 
       if (existingRecord) {
@@ -38,7 +39,7 @@ export default function ScanPage() {
         return;
       }
 
-      // Simulate recording attendance
+      // Record and persist attendance
       const now = new Date();
       const time = format(now, "HH:mm");
       const classStartTime = new Date(classData.date + "T" + classData.startTime);
@@ -48,7 +49,23 @@ export default function ScanPage() {
       const isLate = now > lateThreshold;
       const status = isLate ? "late" : "present";
 
-      console.log(`Attendance recorded for ${student.name} in ${classData.name} at ${time} - Status: ${status}`);
+      const newRecord: AttendanceRecord = {
+        id: `att-${Date.now()}-${student.id}`,
+        classId: classData.id,
+        className: classData.name,
+        subject: classData.subject,
+        studentId: student.id,
+        studentName: student.name,
+        studentUSN: student.usn,
+        date: todayStr,
+        time,
+        status,
+        teacherId: classData.teacherId,
+        teacherName: classData.teacherName,
+        markedBy: student.id,
+      };
+      saveAttendanceRecord(newRecord);
+
       setAttendanceRecorded(true);
 
       // Auto-reset after 3 seconds
@@ -60,11 +77,24 @@ export default function ScanPage() {
       }, 3000);
     };
 
+    const resolveClassFromQR = (qrText: string) => {
+      const direct = findClassByQRCode(qrText);
+      if (direct) return direct;
+      try {
+        const url = new URL(qrText);
+        const cid = url.searchParams.get("classId");
+        if (cid) return getAllClasses().find((c) => c.id === cid);
+      } catch {
+        // Not a URL
+      }
+      return undefined;
+    };
+
     const handleScanSuccess = (decodedText: string, startScannerCallback: () => void) => {
       setScannedResult(decodedText);
 
-      // Find class by QR code
-      const classData = findClassByQRCode(decodedText);
+      // Find class by QR code or URL
+      const classData = resolveClassFromQR(decodedText);
 
       if (classData) {
         // Check if QR code is still valid
@@ -155,6 +185,41 @@ export default function ScanPage() {
           alert(`You are not enrolled in ${classData.name}.`);
           return;
         }
+
+        const todayStr = format(new Date(), "yyyy-MM-dd");
+        const existingRecord = getAllAttendanceRecords().find(
+          (record) =>
+            record.classId === classData.id &&
+            record.studentId === student.id &&
+            record.date === todayStr
+        );
+
+        if (existingRecord) {
+          alert(`You have already marked attendance for ${classData.name} today.`);
+          return;
+        }
+
+        const now = new Date();
+        const time = format(now, "HH:mm");
+        const classStartTime = new Date(classData.date + "T" + classData.startTime);
+        const lateThreshold = new Date(classStartTime.getTime() + 15 * 60000);
+        const status = now > lateThreshold ? "late" : "present";
+
+        saveAttendanceRecord({
+          id: `att-${Date.now()}-${student.id}`,
+          classId: classData.id,
+          className: classData.name,
+          subject: classData.subject,
+          studentId: student.id,
+          studentName: student.name,
+          studentUSN: student.usn,
+          date: todayStr,
+          time,
+          status,
+          teacherId: classData.teacherId,
+          teacherName: classData.teacherName,
+          markedBy: student.id,
+        });
 
         if (scannerRef.current) {
           scannerRef.current.clear().catch(() => { });

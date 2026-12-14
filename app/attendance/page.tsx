@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Navigation from "@/components/Navigation";
-import { mockAttendanceRecords, mockClasses, mockStudents, mockTeachers } from "@/data/mockData";
+import { getAllAttendanceRecords, getAllClasses, mockStudents, mockTeachers } from "@/data/mockData";
 import { format, parseISO } from "date-fns";
 
 export default function AttendancePage() {
@@ -10,7 +10,10 @@ export default function AttendancePage() {
   const [selectedClass, setSelectedClass] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
 
-  const filteredRecords = mockAttendanceRecords.filter((record) => {
+  const allAttendanceRecords = getAllAttendanceRecords();
+  const allClasses = getAllClasses();
+
+  const filteredRecords = allAttendanceRecords.filter((record) => {
     const dateMatch = record.date === selectedDate || selectedDate === "";
     const classMatch = selectedClass === "all" || record.classId === selectedClass;
     const statusMatch = selectedStatus === "all" || record.status === selectedStatus;
@@ -18,13 +21,13 @@ export default function AttendancePage() {
   });
 
   // Get unique dates for filter
-  const uniqueDates = Array.from(new Set(mockAttendanceRecords.map((r) => r.date))).sort().reverse();
+  const uniqueDates = Array.from(new Set(allAttendanceRecords.map((r) => r.date))).sort().reverse();
 
   // Get unique classes for filter
-  const uniqueClassIds = Array.from(new Set(mockAttendanceRecords.map((r) => r.classId)));
+  const uniqueClassIds = Array.from(new Set(allAttendanceRecords.map((r) => r.classId)));
 
   // Get statistics for selected date and class
-  const dateRecords = mockAttendanceRecords.filter((r) => {
+  const dateRecords = allAttendanceRecords.filter((r) => {
     const dateMatch = r.date === selectedDate || selectedDate === "";
     const classMatch = selectedClass === "all" || r.classId === selectedClass;
     return dateMatch && classMatch;
@@ -41,7 +44,7 @@ export default function AttendancePage() {
     }
     acc[record.classId].push(record);
     return acc;
-  }, {} as Record<string, typeof mockAttendanceRecords>);
+  }, {} as Record<string, typeof allAttendanceRecords>);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -87,7 +90,7 @@ export default function AttendancePage() {
                 >
                   <option value="all">All Classes</option>
                   {uniqueClassIds.map((classId) => {
-                    const classData = mockClasses.find((c) => c.id === classId);
+                    const classData = allClasses.find((c) => c.id === classId);
                     return classData ? (
                       <option key={classId} value={classId}>
                         {classData.name}
@@ -154,7 +157,7 @@ export default function AttendancePage() {
                 <div className="flex justify-between">
                   <span className="text-gray-600">Class:</span>
                   <span className="font-medium text-gray-900">
-                    {mockClasses.find((c) => c.id === selectedClass)?.name}
+                    {allClasses.find((c) => c.id === selectedClass)?.name}
                   </span>
                 </div>
               )}
@@ -165,7 +168,7 @@ export default function AttendancePage() {
         {/* Attendance Records by Class */}
         <div className="space-y-6">
           {Object.keys(recordsByClass).map((classId) => {
-            const classData = mockClasses.find((c) => c.id === classId);
+            const classData = allClasses.find((c) => c.id === classId);
             const classRecords = recordsByClass[classId];
 
             return (

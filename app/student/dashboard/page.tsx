@@ -14,6 +14,7 @@ import {
   getRecentAttendanceForStudent,
   getAttendanceForStudent,
   mockAttendanceRecords,
+  saveAttendanceRecord,
 } from "@/data/mockData";
 import { format, parseISO } from "date-fns";
 import { QRCodeSVG } from "qrcode.react";
@@ -50,7 +51,7 @@ export default function StudentDashboardPage() {
   // Refresh dynamic classes periodically and on cross-tab localStorage updates
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === "rollcall_dynamic_classes") {
+      if (e.key === "rollcall_dynamic_classes" || e.key === "rollcall_dynamic_attendance") {
         setRefreshKey((prev) => prev + 1);
       }
     };
@@ -151,13 +152,36 @@ export default function StudentDashboardPage() {
   };
 
   const handleSubmitAttendance = () => {
-    const markedCount = attendanceList.filter((item) => item.status !== null).length;
-    if (markedCount === 0) {
+    const markedItems = attendanceList.filter((item) => item.status !== null);
+    if (markedItems.length === 0) {
       alert("Please mark at least one student's attendance.");
       return;
     }
 
-    alert(`Attendance marked successfully! ${markedCount} student(s) marked.`);
+    if (scannedClass) {
+      const todayStr = format(new Date(), "yyyy-MM-dd");
+      const timeStr = format(new Date(), "HH:mm");
+      markedItems.forEach((item) => {
+        saveAttendanceRecord({
+          id: `att-${Date.now()}-${item.id}`,
+          classId: scannedClass.id,
+          className: scannedClass.name,
+          subject: scannedClass.subject,
+          studentId: item.id,
+          studentName: item.name,
+          studentUSN: item.usn,
+          date: todayStr,
+          time: timeStr,
+          status: item.status,
+          teacherId: scannedClass.teacherId,
+          teacherName: scannedClass.teacherName,
+          markedBy: student?.id || "student",
+        });
+      });
+      setRefreshKey((prev) => prev + 1);
+    }
+
+    alert(`Attendance marked successfully! ${markedItems.length} student(s) marked.`);
     setShowAttendanceModal(false);
     setScannedClass(null);
     setAttendanceList([]);
