@@ -634,9 +634,20 @@ export default function StudentDashboardPage() {
 // QR Modal Component - Displays QR Code for Teacher to Scan
 // QR Modal Component - Displays QR Code for Teacher to Scan
 function QRModal({ classItem, studentId, onScan, onClose }: { classItem: any; studentId: string; onScan: (qrCode: string) => void; onClose: () => void }) {
-  // Generate personalized QR Code URL that opens the attendance marking page
+  // Generate personalized QR Code URL that includes class metadata for cross-device scanning
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
-  const qrValue = `${origin}/attendance/mark?classId=${classItem.id}&studentId=${studentId}`;
+  const qrParams = new URLSearchParams({
+    classId: classItem.id,
+    studentId: studentId,
+    subject: classItem.subject || classItem.name || "",
+    teacherId: classItem.teacherId || "",
+    teacherName: classItem.teacherName || "",
+    date: classItem.date || "",
+    startTime: classItem.startTime || "",
+    endTime: classItem.endTime || "",
+    course: classItem.course || "",
+  });
+  const qrValue = `${origin}/attendance/mark?${qrParams.toString()}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black bg-opacity-50 backdrop-blur-sm">

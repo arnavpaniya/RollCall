@@ -37,18 +37,40 @@ function MarkAttendanceContent() {
 
     useEffect(() => {
         if (classId && studentId) {
-            const cls = getAllClasses().find((c) => c.id === classId);
+            let cls: any = getAllClasses().find((c) => c.id === classId);
             const stu = mockStudents.find((s) => s.id === studentId);
+
+            // Fallback: reconstruct class details from QR URL params when scanned on another device
+            if (!cls) {
+                const subjectParam = searchParams.get("subject");
+                if (subjectParam) {
+                    cls = {
+                        id: classId,
+                        name: subjectParam,
+                        subject: subjectParam,
+                        teacherId: searchParams.get("teacherId") || "",
+                        teacherName: searchParams.get("teacherName") || "Instructor",
+                        course: searchParams.get("course") || "",
+                        date: searchParams.get("date") || format(new Date(), "yyyy-MM-dd"),
+                        startTime: searchParams.get("startTime") || "",
+                        endTime: searchParams.get("endTime") || "",
+                    };
+                }
+            }
 
             setClassDetails(cls || null);
             setStudentDetails(stu || null);
 
             if (!cls || !stu) {
                 setStatus("error");
-                setMessage("Invalid Class or Student ID");
+                setMessage(
+                    !stu
+                        ? "Invalid Student ID."
+                        : "Class session not found on this device. Please scan a newly generated QR code or open the link on the device where the session was created."
+                );
             }
         }
-    }, [classId, studentId]);
+    }, [classId, studentId, searchParams]);
 
     const handleMarkAttendance = (attendanceStatus: "present" | "absent", reason?: string) => {
         if (!classDetails || !studentDetails) return;
@@ -252,6 +274,22 @@ function MarkAttendanceContent() {
                                 </div>
                             )}
                         </div>
+                    </div>
+                ) : status === "error" ? (
+                    <div className="bg-white rounded-2xl shadow-xl p-8 text-center">
+                        <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                            <svg className="w-8 h-8 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                        </div>
+                        <h2 className="text-xl font-bold text-gray-900 mb-2">Session Unavailable</h2>
+                        <p className="text-gray-600 text-sm mb-6">{message || "Unable to load class details."}</p>
+                        <button
+                            onClick={() => router.push("/student/dashboard")}
+                            className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors"
+                        >
+                            Go to Student Dashboard
+                        </button>
                     </div>
                 ) : (
                     <div className="bg-white rounded-2xl shadow-xl p-8 text-center">
