@@ -44,7 +44,12 @@ export default function StudentDashboardPage() {
       }
       setStudentId(storedStudentId);
       const foundStudent = mockStudents.find((s) => s.id === storedStudentId);
-      setStudent(foundStudent || null);
+      if (!foundStudent) {
+        localStorage.removeItem("studentId");
+        router.push("/login/student");
+        return;
+      }
+      setStudent(foundStudent);
     }
   }, [router]);
 

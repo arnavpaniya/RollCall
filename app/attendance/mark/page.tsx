@@ -4,6 +4,7 @@ import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
     getAllClasses,
+    addClassSession,
     mockStudents,
     saveAttendanceRecord,
     AttendanceRecord
@@ -44,6 +45,10 @@ function MarkAttendanceContent() {
             if (!cls) {
                 const subjectParam = searchParams.get("subject");
                 if (subjectParam) {
+                    const startTimeParam = searchParams.get("startTime") || format(new Date(), "HH:mm");
+                    const dateParam = searchParams.get("date") || format(new Date(), "yyyy-MM-dd");
+                    const endTimeParam = searchParams.get("endTime") || startTimeParam;
+                    const endDate = new Date(`${dateParam}T${endTimeParam}:00`);
                     cls = {
                         id: classId,
                         name: subjectParam,
@@ -51,10 +56,17 @@ function MarkAttendanceContent() {
                         teacherId: searchParams.get("teacherId") || "",
                         teacherName: searchParams.get("teacherName") || "Instructor",
                         course: searchParams.get("course") || "",
-                        date: searchParams.get("date") || format(new Date(), "yyyy-MM-dd"),
-                        startTime: searchParams.get("startTime") || "",
-                        endTime: searchParams.get("endTime") || "",
+                        date: dateParam,
+                        startTime: startTimeParam,
+                        endTime: endTimeParam,
+                        duration: 90,
+                        studentIds: [studentId],
+                        qrCode: `CLASS-${classId}`,
+                        createdAt: new Date().toISOString(),
+                        expiresAt: isNaN(endDate.getTime()) ? new Date(Date.now() + 90 * 60000).toISOString() : endDate.toISOString(),
+                        isActive: true,
                     };
+                    addClassSession(cls);
                 }
             }
 
@@ -154,6 +166,28 @@ function MarkAttendanceContent() {
                 >
                     Close Window
                 </button>
+            </div>
+        );
+    }
+
+    if (status === "error") {
+        return (
+            <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-8 px-4 flex items-center justify-center">
+                <div className="max-w-md w-full bg-white rounded-2xl shadow-xl p-8 text-center">
+                    <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <svg className="w-8 h-8 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                        </svg>
+                    </div>
+                    <h2 className="text-xl font-bold text-gray-900 mb-2">Session Unavailable</h2>
+                    <p className="text-gray-600 text-sm mb-6">{message || "Unable to load class details."}</p>
+                    <button
+                        onClick={() => router.push("/student/dashboard")}
+                        className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors"
+                    >
+                        Go to Student Dashboard
+                    </button>
+                </div>
             </div>
         );
     }
@@ -274,22 +308,6 @@ function MarkAttendanceContent() {
                                 </div>
                             )}
                         </div>
-                    </div>
-                ) : status === "error" ? (
-                    <div className="bg-white rounded-2xl shadow-xl p-8 text-center">
-                        <div className="w-16 h-16 bg-red-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                            <svg className="w-8 h-8 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                            </svg>
-                        </div>
-                        <h2 className="text-xl font-bold text-gray-900 mb-2">Session Unavailable</h2>
-                        <p className="text-gray-600 text-sm mb-6">{message || "Unable to load class details."}</p>
-                        <button
-                            onClick={() => router.push("/student/dashboard")}
-                            className="px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors"
-                        >
-                            Go to Student Dashboard
-                        </button>
                     </div>
                 ) : (
                     <div className="bg-white rounded-2xl shadow-xl p-8 text-center">

@@ -50,7 +50,12 @@ export default function TeacherDashboardPage() {
         return;
       }
       const foundTeacher = mockTeachers.find((t) => t.id === storedTeacherId);
-      setTeacher(foundTeacher || null);
+      if (!foundTeacher) {
+        localStorage.removeItem("teacherId");
+        router.push("/login/teacher");
+        return;
+      }
+      setTeacher(foundTeacher);
 
       const handleStorage = (e: StorageEvent) => {
         if (e.key === "rollcall_dynamic_classes" || e.key === "rollcall_dynamic_attendance") {
