@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import Navigation from "@/components/Navigation";
 import { Html5QrcodeScanner } from "html5-qrcode";
-import { mockStudents, findClassByQRCode, isClassQRCodeValid, mockAttendanceRecords, mockClasses } from "@/data/mockData";
+import { mockStudents, findClassByQRCode, isClassQRCodeValid, mockAttendanceRecords, getAllClasses } from "@/data/mockData";
 import { format, parseISO } from "date-fns";
 
 export default function ScanPage() {
@@ -180,7 +180,7 @@ export default function ScanPage() {
   const activeClassesForStudent = mockStudents
     .filter((s) => s.id === studentId)
     .flatMap((student) => {
-      return mockClasses.filter((cls) => cls.studentIds.includes(student.id) && isClassQRCodeValid(cls));
+      return getAllClasses().filter((cls) => cls.studentIds.includes(student.id) && isClassQRCodeValid(cls));
     });
 
   const currentStudent = mockStudents.find((s) => s.id === studentId);

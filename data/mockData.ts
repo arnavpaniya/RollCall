@@ -140,8 +140,13 @@ export const mockTeachers: Teacher[] = [
   },
 ];
 
-// Helper functions
-const formatDate = (date: Date) => date.toISOString().split("T")[0];
+// Helper functions (local date/time)
+const formatDate = (date: Date) => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
 const formatTime = (date: Date) => date.toTimeString().split(" ")[0].substring(0, 5);
 
 const today = new Date();
@@ -991,28 +996,28 @@ export function isClassQRCodeValid(classData: Class): boolean {
 
 // Helper function to get active classes
 export function getActiveClasses(): Class[] {
-  return mockClasses.filter((cls) => isClassQRCodeValid(cls));
+  return getAllClasses().filter((cls) => isClassQRCodeValid(cls));
 }
 
 // Helper function to find class by QR code
 export function findClassByQRCode(qrCode: string): Class | undefined {
-  return mockClasses.find((cls) => cls.qrCode === qrCode);
+  return getAllClasses().find((cls) => cls.qrCode === qrCode);
 }
 
 // Helper function to get classes for a teacher
 export function getClassesForTeacher(teacherId: string): Class[] {
-  return mockClasses.filter((cls) => cls.teacherId === teacherId);
+  return getAllClasses().filter((cls) => cls.teacherId === teacherId);
 }
 
 // Helper function to get classes for a student
 export function getClassesForStudent(studentId: string): Class[] {
-  return mockClasses.filter((cls) => cls.studentIds.includes(studentId));
+  return getAllClasses().filter((cls) => cls.studentIds.includes(studentId));
 }
 
 // Helper function to get ongoing classes (currently happening)
 export function getOngoingClasses(): Class[] {
   const now = new Date();
-  return mockClasses.filter((cls) => {
+  return getAllClasses().filter((cls) => {
     // Must be active
     if (!cls.isActive) return false;
 
@@ -1026,7 +1031,7 @@ export function getOngoingClasses(): Class[] {
 // Helper function to get upcoming classes
 export function getUpcomingClasses(): Class[] {
   const now = new Date();
-  return mockClasses.filter((cls) => {
+  return getAllClasses().filter((cls) => {
     const classDate = new Date(cls.date + "T00:00:00");
     const todayDate = new Date(formatDate(now) + "T00:00:00");
 
@@ -1059,7 +1064,7 @@ export function getAttendancePercentageBySubject(studentId: string): { subject: 
   });
 
   // Get all unique subjects from classes
-  const allSubjects = Array.from(new Set(mockClasses.map((cls) => cls.subject)));
+  const allSubjects = Array.from(new Set(getAllClasses().map((cls) => cls.subject)));
 
   // Calculate percentage for each subject
   return allSubjects.map((subject) => {
@@ -1076,7 +1081,7 @@ export function getAttendancePercentageBySubject(studentId: string): { subject: 
 
 // Helper function to check if student is enrolled in class
 export function isStudentEnrolledInClass(studentId: string, classId: string): boolean {
-  const classData = mockClasses.find((cls) => cls.id === classId);
+  const classData = getAllClasses().find((cls) => cls.id === classId);
   return classData ? classData.studentIds.includes(studentId) : false;
 }
 

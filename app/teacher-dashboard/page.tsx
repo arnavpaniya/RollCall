@@ -8,6 +8,7 @@ import {
   mockStudents,
   mockClasses,
   mockAttendanceRecords,
+  getAllClasses,
   getClassesForTeacher,
   getAttendanceForSubject,
   getAttendanceForClass,
@@ -165,7 +166,7 @@ export default function TeacherDashboardPage() {
       .reverse()
       .forEach((date) => {
         const dateRecords = dateMap.get(date)!;
-        const classData = mockClasses.find((c) => c.id === dateRecords[0]?.classId);
+        const classData = getAllClasses().find((c) => c.id === dateRecords[0]?.classId);
 
         // Prepare data for Excel
         const excelData = [
@@ -297,6 +298,7 @@ export default function TeacherDashboardPage() {
 
     alert(`Class session "${sessionData.subject}" created successfully! It will appear in students' dashboards.`);
     setShowCreateForm(false);
+    setSelectedSubject(null);
     setViewMode("classes");
   };
 
@@ -341,7 +343,7 @@ export default function TeacherDashboardPage() {
 
             {uniqueSubjects.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {uniqueSubjects.slice(0, 6).map((subject) => {
+                {uniqueSubjects.map((subject) => {
                   const subjectClasses = teacherClasses.filter((cls) => cls.subject === subject);
                   const activeCount = subjectClasses.filter(
                     (cls) => cls.isActive && new Date() <= new Date(cls.expiresAt)
@@ -422,15 +424,24 @@ export default function TeacherDashboardPage() {
             onEdit={handleEditAttendance}
             onExport={() => setShowExportModal(true)}
             onSessionClick={handleSessionClick}
+            onCreateSession={() => {
+              setViewMode("create");
+              setShowCreateForm(true);
+            }}
             sessions={teacherClasses.filter((c) => c.subject === selectedSubject)}
           />
         ) : viewMode === "create" ? (
           // Create class session form
           <CreateSessionForm
             teacher={teacher}
-            students={mockStudents.filter((s) => s.course === teacher.department)}
+            defaultSubject={selectedSubject || ""}
+            students={
+              mockStudents.filter((s) => s.course === teacher.department).length > 0
+                ? mockStudents.filter((s) => s.course === teacher.department)
+                : mockStudents
+            }
             onBack={() => {
-              setViewMode("classes");
+              setViewMode(selectedSubject ? "attendance" : "classes");
               setShowCreateForm(false);
             }}
             onSubmit={handleCreateSession}
@@ -487,6 +498,7 @@ function AttendanceView({
   onEdit,
   onExport,
   onSessionClick,
+  onCreateSession,
   sessions,
 }: {
   subject: string;
@@ -498,6 +510,7 @@ function AttendanceView({
   onEdit: (record: AttendanceRecord) => void;
   onExport: () => void;
   onSessionClick: (session: Class) => void;
+  onCreateSession: () => void;
   sessions: Class[];
 }) {
   const [selectedDate, setSelectedDate] = useState<string | "all">("all");
@@ -547,9 +560,7 @@ function AttendanceView({
               Export Excel
             </button>
             <button
-              onClick={() => {
-                // Navigate to create session
-              }}
+              onClick={onCreateSession}
               className="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
             >
               + Create Session
@@ -988,11 +999,13 @@ function ExportModal({
 // Create Session Form Component
 function CreateSessionForm({
   teacher,
+  defaultSubject = "",
   students,
   onBack,
   onSubmit,
 }: {
   teacher: any;
+  defaultSubject?: string;
   students: any[];
   onBack: () => void;
   onSubmit: (sessionData: {
@@ -1003,9 +1016,9 @@ function CreateSessionForm({
     selectedStudents: string[];
   }) => void;
 }) {
-  const [subject, setSubject] = useState("");
+  const [subject, setSubject] = useState(defaultSubject);
   const [date, setDate] = useState(format(new Date(), "yyyy-MM-dd"));
-  const [startTime, setStartTime] = useState("09:00");
+  const [startTime, setStartTime] = useState(format(new Date(), "HH:mm"));
   const [duration, setDuration] = useState(90);
   const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
 
@@ -1013,6 +1026,15 @@ function CreateSessionForm({
     setSelectedStudents((prev) =>
       prev.includes(studentId) ? prev.filter((id) => id !== studentId) : [...prev, studentId]
     );
+  };
+
+  const allSelected = students.length > 0 && selectedStudents.length === students.length;
+  const handleToggleAllStudents = () => {
+    if (allSelected) {
+      setSelectedStudents([]);
+    } else {
+      setSelectedStudents(students.map((s) => s.id));
+    }
   };
 
   return (
@@ -1074,7 +1096,18 @@ function CreateSessionForm({
             />
           </div>
           <div className="md:col-span-2">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Enrolled Students *</label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-sm font-medium text-gray-700">Enrolled Students *</label>
+              {students.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleToggleAllStudents}
+                  className="text-xs text-blue-600 hover:text-blue-800 font-medium"
+                >
+                  {allSelected ? "Deselect All" : "Select All"}
+                </button>
+              )}
+            </div>
             <div className="border border-gray-300 rounded-md p-3 max-h-48 overflow-y-auto">
               {students.map((student) => (
                 <label key={student.id} className="flex items-center space-x-2 py-2">
@@ -1095,19 +1128,21 @@ function CreateSessionForm({
         </div>
         <div className="mt-6 flex justify-end space-x-3">
           <button
+            type="button"
             onClick={onBack}
             className="px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors"
           >
             Cancel
           </button>
           <button
+            type="button"
             onClick={() => {
-              if (!subject || selectedStudents.length === 0) {
+              if (!subject.trim() || !date || !startTime || duration < 15 || selectedStudents.length === 0) {
                 alert("Please fill in all required fields and select at least one student.");
                 return;
               }
               onSubmit({
-                subject,
+                subject: subject.trim(),
                 date,
                 startTime,
                 duration,

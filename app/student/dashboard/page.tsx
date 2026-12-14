@@ -47,12 +47,21 @@ export default function StudentDashboardPage() {
     }
   }, [router]);
 
-  // Refresh dynamic classes periodically
+  // Refresh dynamic classes periodically and on cross-tab localStorage updates
   useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "rollcall_dynamic_classes") {
+        setRefreshKey((prev) => prev + 1);
+      }
+    };
+    window.addEventListener("storage", handleStorage);
     const interval = setInterval(() => {
       setRefreshKey((prev) => prev + 1);
     }, 5000); // Refresh every 5 seconds
-    return () => clearInterval(interval);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      clearInterval(interval);
+    };
   }, []);
 
   if (!student) {

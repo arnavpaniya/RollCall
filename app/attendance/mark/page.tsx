@@ -3,7 +3,7 @@
 import { useState, useEffect, Suspense } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import {
-    mockClasses,
+    getAllClasses,
     mockStudents,
     mockAttendanceRecords,
     AttendanceRecord
@@ -37,7 +37,7 @@ function MarkAttendanceContent() {
 
     useEffect(() => {
         if (classId && studentId) {
-            const cls = mockClasses.find((c) => c.id === classId);
+            const cls = getAllClasses().find((c) => c.id === classId);
             const stu = mockStudents.find((s) => s.id === studentId);
 
             setClassDetails(cls || null);
