@@ -17,6 +17,7 @@ export type Session = {
   expires: number;
   code?: string;
   roster: string[];
+  includeNewStudents: boolean;
 };
 export type Roll = {
   people: Person[];
@@ -26,9 +27,6 @@ export type Roll = {
 export type View = Roll & {
   today: string;
   user: string;
-  setup: boolean;
-  requiresKey: boolean;
-  issuedCode?: string;
 };
 export function dayOf(date = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Kolkata" }).format(

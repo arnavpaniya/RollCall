@@ -6,12 +6,12 @@ import {
   JsonDB,
 } from "node-json-db";
 import { rename } from "node:fs/promises";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 
 import { Roll, dayOf, statuses, Mark } from "@/data/model";
 
 export const dynamic = "force-dynamic";
-const file = process.env.ROLLCALL_FILE || "data/rollcall-live.json";
+const file = process.env.ROLLCALL_FILE || "data/rollcall-practice.json";
 class AtomicFile extends FileAdapter {
   async writeAsync(data: string) {
     await new FileAdapter(file + ".tmp", true).writeAsync(data);
@@ -20,31 +20,8 @@ class AtomicFile extends FileAdapter {
 }
 type State = Roll & {
   tokens: Record<string, { id: string; until: number }>;
-  credentials: Record<string, string>;
+  format: "practice";
 };
-function hash(value: string, salt = randomBytes(16).toString("hex")) {
-  return salt + ":" + scryptSync(value, salt, 32).toString("hex");
-}
-function verify(value: unknown, stored: string) {
-  return (
-    typeof value === "string" &&
-    value.length <= 128 &&
-    !!stored &&
-    timingSafeEqual(
-      Buffer.from(hash(value, stored.split(":")[0])),
-      Buffer.from(stored),
-    )
-  );
-}
-function validPerson({ id, name, email, department }: Record<string, string>) {
-  return (
-    [name, id, email, department].every(
-      (v) => typeof v === "string" && v.trim() && v.length <= 100,
-    ) &&
-    /^[A-Z0-9_-]{1,32}$/.test(id) &&
-    /^\S+@\S+\.\S+$/.test(email)
-  );
-}
 const time = () =>
   new Date().toLocaleTimeString("en-GB", {
     hour: "2-digit",
@@ -76,20 +53,17 @@ async function handle(req: NextRequest) {
       sessions: [],
       records: {},
       tokens: {},
-      credentials: {},
+      format: "practice",
     };
     await db.push("/", state);
   }
-  if (!state.credentials)
-    return fail(
-      "This database uses the previous account format. Configure a new live database.",
-      409,
-    );
-  const { people, sessions, records, tokens, credentials } = state;
+  if (state.format !== "practice")
+    return fail("Use a separate file for practice sign-ins.", 409);
+  const { people, sessions, records, tokens } = state;
   const today = dayOf();
   const token = req.cookies.get("roll")?.value || "";
   let user = tokens[token]?.until > Date.now() ? tokens[token].id : "";
-  let issuedCode: string | undefined;
+
   const post = req.method === "POST";
   const b = post ? await req.json().catch(() => null) : {};
   if (
@@ -99,35 +73,42 @@ async function handle(req: NextRequest) {
   )
     return fail("Invalid request");
   let cookie = "";
-  if (b.action === "setup" || b.action === "login") {
-    if (b.action === "setup") {
-      if (
-        people.length ||
-        (process.env.ROLLCALL_PASSWORD &&
-          b.key !== process.env.ROLLCALL_PASSWORD)
-      )
-        return fail(
-          "Teacher setup is unavailable or the setup key is incorrect.",
-          403,
-        );
-      if (
-        !validPerson(b) ||
-        typeof b.password !== "string" ||
-        b.password.length < 10 ||
-        b.password.length > 128
-      )
-        return fail(
-          "Enter your name, email, department, a valid ID and a password of 10 to 128 characters.",
-        );
-      const { id, name, email, department } = b;
-      people.push({ id, name, email, department, group: "Teachers" });
-      credentials[id] = hash(b.password);
-    } else if (
-      !people.some((p) => p.id === b.id && p.group === b.group) ||
-      !verify(b.password, credentials[b.id])
-    )
-      return fail("Check your portal, ID and password or access code.", 403);
-    user = b.id;
+  if (b.action === "login") {
+    // Format-only sign-in. Never persist the submitted DOB or password.
+    const { group } = b;
+    if (group === "Students") {
+      user = typeof b.usn === "string" ? b.usn.trim().toUpperCase() : "";
+      if (!/^1BY\d{2}[A-Z]{2}\d{3}$/.test(user))
+        return fail("Enter a USN like 1BY24EC026.");
+      if (typeof b.dob !== "string" || !validDay(b.dob) || b.dob >= today)
+        return fail("Choose a valid date of birth in the past.");
+      if (!people.some((p) => p.id === user)) {
+        people.push({
+          id: user,
+          name: "Student " + user.slice(-3),
+          group,
+          department: user.slice(5, 7),
+          email: "—",
+        });
+        for (const session of sessions) {
+          if (session.includeNewStudents && session.expires > Date.now())
+            session.roster.push(user);
+        }
+      }
+    } else if (group === "Teachers") {
+      user = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
+      if (!/^[a-z0-9][a-z0-9._+-]{0,63}@bmsit\.in$/.test(user))
+        return fail("Enter your @bmsit.in email.");
+      if (typeof b.password !== "string" || !b.password.trim())
+        return fail("Enter a password.");
+      if (!people.some((p) => p.id === user)) {
+        const name = user
+          .split("@")[0]
+          .replace(/[._+-]+/g, " ")
+          .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+        people.push({ id: user, name, group, department: "—", email: user });
+      }
+    } else return fail("Choose a valid portal.");
     delete tokens[token];
     for (const t in tokens) if (tokens[t].until <= Date.now()) delete tokens[t];
     cookie = randomBytes(32).toString("hex");
@@ -183,32 +164,12 @@ async function handle(req: NextRequest) {
           subject,
           teacher: teacher.name,
           roster,
+          includeNewStudents: b.includeNewStudents === true,
           day: today,
           expires: Date.now() + b.minutes * 60000,
           code: randomBytes(6).toString("hex").toUpperCase(),
         });
         records[id] = {};
-      } else if (b.action === "person") {
-        const { name, id, email, department } = b;
-        if (!["Teachers", "Students"].includes(group) || !validPerson(b))
-          return fail(
-            "Check all fields. Use letters, numbers, underscores or hyphens for IDs.",
-          );
-        if (
-          people.some(
-            (p) => p.id === id || p.email.toLowerCase() === email.toLowerCase(),
-          )
-        )
-          return fail("This ID or email is already in use.");
-        people.push({
-          name,
-          id,
-          email,
-          department,
-          group,
-        });
-        issuedCode = randomBytes(8).toString("hex");
-        credentials[id] = hash(issuedCode);
       } else if (b.action === "mark") {
         const s = sessions.find((x) => x.id === b.key);
         if (
@@ -244,9 +205,6 @@ async function handle(req: NextRequest) {
   const result = NextResponse.json({
     today,
     user,
-    setup: people.length === 0,
-    requiresKey: !!process.env.ROLLCALL_PASSWORD,
-    issuedCode,
     people: staff
       ? people
       : people

@@ -6,12 +6,11 @@ const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const http = require("node:http");
 
-test("Protected daily registers and class check-in", async (t) => {
+test("Format-only portal login and shared QR attendance", async (t) => {
   const password = randomUUID();
   const file = join(await mkdtemp(join(tmpdir(), "rollcall-")), "test.json");
   Object.assign(process.env, {
     ROLLCALL_FILE: file,
-    ROLLCALL_PASSWORD: password,
   });
   const app = require("next")({ dev: false });
   await app.prepare();
@@ -40,71 +39,52 @@ test("Protected daily registers and class check-in", async (t) => {
   const teacher = client(),
     student = client();
   assert.equal((await teacher()).user, "");
-  await teacher({ action: "login", id: "@staff", password: "wrong" }, 403);
-  const setup = {
-    action: "setup",
-    name: "Instructor",
-    id: "T1",
-    department: "Science",
-    email: "a@example.edu",
-    password,
-    key: password,
-  };
-  await teacher({ ...setup, key: "wrong" }, 403);
-  const { today } = await teacher(setup);
-  await student(setup, 403);
-  await teacher({ action: "logout" });
-  await teacher({ action: "login", id: "T1", group: "Teachers", password });
-  const add = (id, group) =>
-    teacher({
-      action: "person",
-      id,
-      name: id,
-      group,
-      department: "Science",
-      email: id + "@example.com",
-    });
-  const pins = {};
-  for (const id of ["S1", "S2", "T2"])
-    pins[id] = (
-      await add(id, id === "T2" ? "Teachers" : "Students")
-    ).issuedCode;
-  await student(
-    { action: "login", group: "Teachers", id: "S1", password: pins.S1 },
-    403,
+  const email = "anita.rao@bmsit.in",
+    usn = "1BY24EC026",
+    dob = "2005-08-15";
+  const staff = { action: "login", group: "Teachers", email, password };
+  const learner = { action: "login", group: "Students", usn, dob };
+  await teacher({ ...staff, email: "teacher@example.com" }, 400);
+  await teacher({ ...staff, password: " " }, 400);
+  await student({ ...learner, usn: "1234" }, 400);
+  await student({ ...learner, dob: "2005-02-30" }, 400);
+  await student({ ...learner, dob: "2999-01-01" }, 400);
+  const { today } = await teacher(staff);
+  assert.equal(
+    (
+      await teacher({
+        ...staff,
+        email: email.toUpperCase(),
+        password: "different",
+      })
+    ).people.length,
+    1,
   );
-
-  assert.equal((await student()).people.length, 0);
-  const login = (id) =>
-    student({
-      action: "login",
-      id,
-      group: "Students",
-      password: pins[id],
-    });
+  await teacher({ action: "person" }, 400);
+  await teacher({ action: "setup" }, 400);
+  const other = "1BY24CS011";
+  await student({ ...learner, usn: other });
   const mark = {
     action: "mark",
-    group: "Teachers",
+    group: "Students",
     key: today,
-    previous: { T2: "" },
-    marks: { T2: "Present" },
+    previous: { [other]: "" },
+    marks: { [other]: "Present" },
   };
   await teacher(mark);
   await teacher(mark, 400);
-  assert.equal((await teacher()).records[today].T2.status, "Present");
   const {
     sessions: [s],
   } = await teacher({
     action: "session",
     subject: "Physics",
-    teacher: "T1",
-    roster: ["S1"],
+    roster: [],
     minutes: 10,
+    includeNewStudents: true,
   });
   const check = { action: "check", code: s.code };
-  await login("S2");
   await student(check, 400);
-  const view = await login("S1");
+  const view = await student(learner);
   assert.equal(view.people.length, 1);
   assert.equal(view.sessions[0].code, s.code);
   assert.equal(view.records[today], undefined);
@@ -113,10 +93,18 @@ test("Protected daily registers and class check-in", async (t) => {
   await teacher(check, 400);
   await student(check, 400);
   const db = JSON.parse(await readFile(file, "utf8"));
-  assert.equal(db.records[today].T1.status, "Present");
-  assert.equal(db.records[s.id].T1.status, "Present");
-  assert.equal(db.records[today].S1.status, "Present");
-  assert.equal(db.records[s.id].S1.status, "Present");
+  assert.equal(db.records[today][email].status, "Present");
+  assert.equal(db.records[s.id][email].status, "Present");
+  assert.equal(db.records[today][usn].status, "Present");
+  assert.equal(db.records[s.id][usn].status, "Present");
+  assert.equal(JSON.stringify(db).includes(dob), false);
+  assert.equal(JSON.stringify(db).includes(password), false);
+  const returning = await student({
+    ...learner,
+    usn: usn.toLowerCase(),
+    dob: "2004-08-01",
+  });
+  assert.equal(returning.records[s.id][usn].status, "Present");
   await teacher({ action: "close", id: s.id });
   assert.match((await student(check, 400)).error, /expired/);
   await teacher({ action: "logout" });

@@ -9,13 +9,13 @@ import {
   ClipboardCheck,
   QrCode,
 } from "lucide-react";
-import type { Group, View } from "@/data/model";
+import { type Group, shift } from "@/data/model";
 import Campus from "./Campus";
 
 export default function Landing({
   portal,
   choose,
-  data,
+  today,
   submit,
   error,
   busy,
@@ -23,7 +23,7 @@ export default function Landing({
 }: {
   portal: Group | null;
   choose: (role: Group | null) => void;
-  data: View;
+  today: string;
   submit: (e: FormEvent<HTMLFormElement>) => void;
   error: string;
   busy: boolean;
@@ -32,7 +32,7 @@ export default function Landing({
   const [help, setHelp] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const teacher = portal === "Teachers";
-  const setup = teacher && data.setup;
+
   const title = teacher ? "Teacher" : "Student";
   useEffect(() => {
     if (portal || help) dialog.current?.showModal();
@@ -147,89 +147,59 @@ export default function Landing({
                 <span className="icon">
                   {teacher ? <Presentation /> : <GraduationCap />}
                 </span>
-                <h2>
-                  {setup
-                    ? "Create the first teacher account"
-                    : title + " login"}
-                </h2>
-                <p>
-                  {setup
-                    ? "Set up your school and add students and teachers from the directory."
-                    : teacher
-                      ? "Enter your teacher ID and password or access code."
-                      : "Use the ID and access code your teacher gave you."}
-                </p>
+                <h2>{title} login</h2>
                 <form onSubmit={submit} key={portal}>
-                  {setup && (
+                  {teacher ? (
                     <>
                       <label>
-                        Full name
+                        College email
                         <input
-                          name="name"
-                          autoComplete="name"
-                          required
-                          maxLength={100}
-                        />
-                      </label>
-                      <label>
-                        Email
-                        <input
-                          name="email"
                           type="email"
+                          name="email"
+                          autoComplete="username"
+                          placeholder="anita.rao@bmsit.in"
                           required
-                          maxLength={100}
                         />
                       </label>
                       <label>
-                        Department
-                        <input name="department" required maxLength={100} />
+                        Password
+                        <input
+                          name="password"
+                          type="password"
+                          autoComplete="off"
+                          placeholder="Enter any password"
+                          required
+                        />
                       </label>
-                      {data.requiresKey && (
-                        <label>
-                          Setup key
-                          <input type="password" name="key" required />
-                        </label>
-                      )}
+                    </>
+                  ) : (
+                    <>
+                      <label>
+                        USN
+                        <input
+                          name="usn"
+                          autoComplete="username"
+                          autoCapitalize="characters"
+                          placeholder="1BY24EC026"
+                          maxLength={10}
+                          required
+                        />
+                      </label>
+                      <label>
+                        Date of birth
+                        <input
+                          type="date"
+                          name="dob"
+                          required
+                          max={shift(today, -1)}
+                        />
+                      </label>
                     </>
                   )}
-                  <label>
-                    {title} ID
-                    <input
-                      name="id"
-                      autoComplete="username"
-                      required
-                      maxLength={32}
-                      pattern="[A-Za-z0-9_\-]+"
-                      title="Letters, digits, underscores and hyphens"
-                    />
-                  </label>
-                  <label>
-                    {setup
-                      ? "Password (10 or more characters)"
-                      : teacher
-                        ? "Password or access code"
-                        : "Access code"}
-                    <input
-                      name="password"
-                      type="password"
-                      autoComplete={setup ? "new-password" : "current-password"}
-                      required
-                      minLength={setup ? 10 : 1}
-                      maxLength={128}
-                    />
-                  </label>
                   {error && <p role="alert">{error}</p>}
                   <button className="primary" disabled={busy}>
-                    {setup ? "Create account" : "Sign in"}
+                    Sign in
                     <ArrowRight />
-                  </button>
-                  <button
-                    className="bare"
-                    disabled={busy}
-                    type="button"
-                    onClick={() => choose(teacher ? "Students" : "Teachers")}
-                  >
-                    {teacher ? "Student" : "Teacher"} login
                   </button>
                 </form>
               </>

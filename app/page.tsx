@@ -305,27 +305,12 @@ export default function App() {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const fields = Object.fromEntries(form);
-    if (modal === "person") {
-      if (
-        await save(
-          {
-            ...fields,
-            action: "person",
-            group,
-            id: String(fields.id).trim().toUpperCase(),
-          },
-          "Added to directory",
-        )
-      ) {
-        setQuery("");
-        setOffset(10 * Math.floor(roster.length / 10));
-        open("issued");
-      }
-    } else if (modal === "create") {
+    if (modal === "create") {
       const result = await save(
         {
           ...fields,
           action: "session",
+          includeNewStudents: form.has("includeNewStudents"),
           roster: form.getAll("roster"),
           minutes: Number(fields.minutes),
         },
@@ -360,9 +345,8 @@ export default function App() {
       const result = await save(
         {
           ...fields,
-          action: data?.setup && portal === "Teachers" ? "setup" : "login",
+          action: "login",
           group: portal,
-          id: String(fields.id).trim().toUpperCase(),
         },
         "Signed in",
       );
@@ -425,7 +409,7 @@ export default function App() {
           setPortal(g);
           setError("");
         }}
-        data={data}
+        today={today}
         submit={submit}
         error={error}
         busy={busy}
@@ -603,33 +587,26 @@ export default function App() {
                       onChange={(e) => setQuery(e.target.value)}
                     />
                   </label>
-                  {directory ? (
-                    <button className="primary" onClick={() => open("person")}>
-                      <Plus />
-                      Add {group === "Students" ? "student" : "teacher"}
-                    </button>
-                  ) : (
-                    !reports && (
-                      <>
-                        <label className="select">
-                          <SlidersHorizontal size={16} />
-                          {filter || "Filter"}
-                          <select
-                            aria-label="Status filter"
-                            value={filter}
-                            onChange={(e) => setFilter(e.target.value)}
-                          >
-                            <option value="">All statuses</option>
-                            {[...statuses, "Unmarked"].map((s) => (
-                              <option key={s}>{s}</option>
-                            ))}
-                          </select>
-                        </label>
-                        <button title="Export CSV" onClick={download}>
-                          <Download />
-                        </button>
-                      </>
-                    )
+                  {!directory && !reports && (
+                    <>
+                      <label className="select">
+                        <SlidersHorizontal size={16} />
+                        {filter || "Filter"}
+                        <select
+                          aria-label="Status filter"
+                          value={filter}
+                          onChange={(e) => setFilter(e.target.value)}
+                        >
+                          <option value="">All statuses</option>
+                          {[...statuses, "Unmarked"].map((s) => (
+                            <option key={s}>{s}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <button title="Export CSV" onClick={download}>
+                        <Download />
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -638,13 +615,11 @@ export default function App() {
                   <thead>
                     <tr>
                       <th>{group.slice(0, -1)} name</th>
-                      <th>
-                        {group === "Students" ? "Student ID" : "Teacher ID"}
-                      </th>
+                      <th>{group === "Students" ? "USN" : "Teacher email"}</th>
                       {(reports
                         ? ["Present", "Absent", "Late", "Rate"]
                         : directory
-                          ? ["Department", "Email"]
+                          ? ["Department"]
                           : ["Department", "Check-in", "Status", ""]
                       ).map((c) => (
                         <th key={c}>{c}</th>
@@ -688,11 +663,7 @@ export default function App() {
                           ) : (
                             <>
                               <td>{p.department}</td>
-                              {directory ? (
-                                <>
-                                  <td>{p.email}</td>
-                                </>
-                              ) : (
+                              {!directory && (
                                 <>
                                   <td>{mark?.time || "—"}</td>
                                   <td>
@@ -871,9 +842,9 @@ export default function App() {
                   {
                     mark: "Take attendance",
                     create: "New class session",
-                    issued: "Account created",
+
                     session: session?.subject,
-                    person: "Add " + group.slice(0, -1).toLowerCase(),
+
                     check: "Class check-in",
                     profile: "My workspace",
                   }[modal]
@@ -895,47 +866,6 @@ export default function App() {
                   <p>
                     {me?.name} · {user} · {me?.department}
                   </p>
-                )}
-                {modal === "issued" && (
-                  <>
-                    <p>
-                      Share this ID and access code privately. The code is shown
-                      only once.
-                    </p>
-                    <strong>ID · {people[people.length - 1].id}</strong>
-                    <input
-                      readOnly
-                      aria-label="Access code"
-                      value={data.issuedCode}
-                      onFocus={(e) => e.target.select()}
-                    />
-                    <button type="button" className="primary" onClick={close}>
-                      Done
-                    </button>
-                  </>
-                )}
-                {modal === "person" && (
-                  <>
-                    {["name", "id", "department", "email"].map((field, i) => (
-                      <label key={field}>
-                        {
-                          [
-                            "Full name",
-                            group.slice(0, -1) + " ID",
-                            "Department",
-                            "Email",
-                          ][i]
-                        }
-                        <input
-                          required
-                          maxLength={i === 1 ? 32 : 100}
-                          type={i === 3 ? "email" : "text"}
-                          name={field}
-                        />
-                      </label>
-                    ))}
-                    <button className="primary">Save</button>
-                  </>
                 )}
                 {modal === "mark" && (
                   <>
@@ -983,7 +913,7 @@ export default function App() {
                         </label>
                       ))}
                       {!list.length && (
-                        <p>Add people in the directory first.</p>
+                        <p>People appear here after they sign in.</p>
                       )}
                     </div>
                     <button disabled={!list.length} className="primary">
@@ -1012,6 +942,14 @@ export default function App() {
                       </select>
                     </label>
                     <strong>Participants</strong>
+                    <label className="row">
+                      <input
+                        type="checkbox"
+                        name="includeNewStudents"
+                        defaultChecked
+                      />
+                      Include students who first sign in during this session
+                    </label>
                     <div className="list">
                       {[...teachers, ...students].map((p) => (
                         <label className="row" key={p.id}>

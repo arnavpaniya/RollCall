@@ -2,12 +2,21 @@
 
 RollCall uses a shared session QR code for student and teacher attendance. It runs on a single Next.js Node server with persistent JSON storage managed by node-json-db.
 
-## First login
+## Try the portals
 
-1. Install dependencies with `npm ci`. For installations accessible to other people, set `ROLLCALL_PASSWORD` in `.env.local` to a private setup key before starting. Without a key the first visitor can claim the first teacher account.
-2. Start locally with `npm run dev` and open http://localhost:3000. Select **Teacher login** to create the first teacher account. Subsequent logins use your teacher ID and password.
-3. Add people under **Students** or **Teachers**. Copy the generated access code while the account creation dialog is open. It is displayed only once. Give each person their ID and code privately. Teachers can manage both directories and registers. Students can see their own history and enrolled sessions.
-4. Choose **Class sessions** and **New session**. Set the duration and participants. The teacher who creates the session is always included. Additional teachers can be included by checking their names.
+Run `npm ci` and `npm run dev`, then open http://localhost:3000.
+
+| Portal | Identifier | Second field |
+| --- | --- | --- |
+| Student | 1BY24EC026 | 15 August 2005 |
+| Teacher | anita.rao@bmsit.in | BlueSky42! |
+
+These are format-only logins. Use fictional details. Anyone who enters a matching identifier can access that identity, including teacher privileges. Never use this configuration with real attendance records.
+
+- Student USNs follow 1BY, two year digits, two branch letters and three roll digits. Any valid past date of birth works.
+- Teacher emails must end in @bmsit.in. Any nonblank password works.
+- First sign-in adds the identifier to the directory. Returning users see the same records. The database does not retain passwords or birth dates. Sign out to return to the landing page.
+- In the teacher portal, choose **Class sessions** and **New session**. Select participants and a duration. The host is included automatically. By default, students signing in for the first time during the session are also included.
 
 ## Shared QR check-in
 
@@ -18,6 +27,6 @@ RollCall uses a shared session QR code for student and teacher attendance. It ru
 
 ## Storage and verification
 
-The default file is `data/rollcall-live.json`. It starts empty. Earlier sample data in `data/rollcall.json` stays separate. Set `ROLLCALL_FILE` to change the path. Keep the file private, outside the public directory, and back it up. Access codes and passwords are stored as salted hashes. Login cookies expire after 12 hours.
+The default file is `data/rollcall-practice.json`. Existing live and sample databases stay separate. Set `ROLLCALL_FILE` to change the path. Keep the file private, outside the public directory, and back it up. Login cookies expire after 12 hours.
 
 Stop the development server before running `npm run build`, then run `npm test` and `npm start`. Tests use a separate temporary database. Use one server process on writable persistent storage. Use HTTPS for remote camera access.
