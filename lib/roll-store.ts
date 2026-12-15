@@ -7,6 +7,43 @@ import type { Change, Mark, Person, Session } from "@/data/model";
 const PAGE_SIZE = 1000;
 const BATCH_SIZE = 500;
 
+let cachedState: State | null = null;
+
+export function setCachedState(state: State | null) {
+  cachedState = state;
+}
+
+export async function getMetaAndSessionUser(token: string): Promise<{
+  meta: {
+    format: "practice";
+    version: number;
+    secret: string;
+    revision: string;
+  } | null;
+  user: string;
+}> {
+  const sb = getSupabase();
+  const [metaRes, tokenRes] = await Promise.all([
+    sb.from("rollcall_meta").select("format,version,secret,revision").eq("id", 1),
+    token
+      ? sb.from("tokens").select("person_id,until").eq("token", token)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  const metaRows = assertOk(metaRes) as Array<{
+    format: "practice";
+    version: number;
+    secret: string;
+    revision: string;
+  }>;
+  const tokenRows = assertOk(tokenRes) as Array<{
+    person_id: string;
+    until: number;
+  }>;
+  const t = tokenRows[0];
+  const user = t && Number(t.until) > Date.now() ? t.person_id : "";
+  return { meta: metaRows[0] ?? null, user };
+}
+
 function assertOk<T>(res: { data: T; error: { message: string } | null }): T {
   if (res.error) throw new Error(`Supabase error: ${res.error.message}`);
   return res.data;
@@ -149,30 +186,44 @@ export async function replaceStateInSupabase(state: State): Promise<void> {
 // Never share a mutable state between requests or cache a partial write.
 let snapshot: { state: State; until: number } | undefined;
 
-export async function loadStateFromSupabase(): Promise<{
-  state: State;
-  seeded: boolean;
-}> {
-  const sb = getSupabase();
-  const metaRows = assertOk(
-    await sb.from("rollcall_meta").select("*").eq("id", 1),
-  ) as Array<{
+export async function loadStateFromSupabase(
+  knownMeta?: {
     format: "practice";
     version: number;
     secret: string;
     revision: string;
-  }>;
+  } | null,
+): Promise<{
+  state: State;
+  seeded: boolean;
+}> {
+  let meta = knownMeta;
+  if (meta === undefined) {
+    const sb = getSupabase();
+    const metaRows = assertOk(
+      await sb.from("rollcall_meta").select("*").eq("id", 1),
+    ) as Array<{
+      format: "practice";
+      version: number;
+      secret: string;
+      revision: string;
+    }>;
+    meta = metaRows[0] ?? null;
+  }
 
-  if (!metaRows.length) {
+  if (!meta) {
     const state = fresh();
     addSamples(state);
     state.version = 2;
     state.revision = randomBytes(8).toString("hex");
     await replaceStateInSupabase(state);
+    cachedState = state;
     return { state, seeded: true };
   }
 
-  const meta = metaRows[0];
+  if (cachedState && cachedState.revision === meta.revision) {
+    return { state: cachedState, seeded: false };
+  }
   if (
     snapshot &&
     snapshot.until > Date.now() &&
@@ -284,7 +335,7 @@ export async function loadStateFromSupabase(): Promise<{
     tokens,
     changes,
   };
-  snapshot = { state: structuredClone(state), until: Date.now() + 30000 };
+  cachedState = state;
   return { state, seeded: false };
 }
 
