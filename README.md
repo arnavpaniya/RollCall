@@ -1,183 +1,23 @@
-# 📋 RollCall
+# RollCall
 
-> **Smart QR-Based Attendance Management System**
+RollCall uses a shared session QR code for student and teacher attendance. It runs on a single Next.js Node server with persistent JSON storage managed by node-json-db.
 
-[![Live Demo](https://img.shields.io/badge/demo-live-brightgreen?style=for-the-badge)](https://rollcall-dashboard.vercel.app)
-[![Next.js](https://img.shields.io/badge/Next.js-14-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.0-blue?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
-[![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.0-38B2AC?style=for-the-badge&logo=tailwind-css)](https://tailwindcss.com/)
+## First login
 
-A modern, intuitive attendance management system that leverages QR code technology for seamless class attendance tracking. Teachers generate unique QR codes for each session, and students simply scan to mark their presence.
+1. Install dependencies with `npm ci`. For installations accessible to other people, set `ROLLCALL_PASSWORD` in `.env.local` to a private setup key before starting. Without a key the first visitor can claim the first teacher account.
+2. Start locally with `npm run dev` and open http://localhost:3000. Select **Teacher login** to create the first teacher account. Subsequent logins use your teacher ID and password.
+3. Add people under **Students** or **Teachers**. Copy the generated access code while the account creation dialog is open. It is displayed only once. Give each person their ID and code privately. Teachers can manage both directories and registers. Students can see their own history and enrolled sessions.
+4. Choose **Class sessions** and **New session**. Set the duration and participants. The teacher who creates the session is always included. Additional teachers can be included by checking their names.
 
-🔗 **Live Demo**: [rollcall-dashboard.vercel.app](https://rollcall-dashboard.vercel.app)
+## Shared QR check-in
 
----
+- Open the active session in either portal to display the QR. Everyone should use the same HTTPS origin. Use separate browser profiles or devices to sign in as different people.
+- Select **Check in** and use the scanner on another screen’s QR. The scanner submits the code for the signed-in person. Alternatively, enter the code manually. A phone camera opening the QR link outside the app leads to a prefilled confirmation after login.
+- A successful check-in marks the person present once in the session and fills an unmarked daily entry. Existing daily decisions are preserved. Teachers can correct both registers independently. The system rejects duplicate, expired and nonparticipant scans. Because participants can display the QR, this does not verify physical presence.
+- The dashboard refreshes every 15 seconds while visible. Dates and times use Asia/Kolkata. Attendance rates include late arrivals and exclude unmarked entries. Export daily or session records as CSV.
 
-## ✨ Features
+## Storage and verification
 
-| Feature | Description |
-|---------|-------------|
-| 📊 **Real-time Dashboard** | Overview of students, teachers, active classes, and attendance statistics |
-| 👨‍🏫 **Teacher Portal** | Create class sessions and generate unique, time-bound QR codes |
-| 👨‍🎓 **Student Portal** | View enrolled classes, upcoming sessions, and attendance history |
-| 📱 **QR Scanning** | Fast, camera-based QR scanning with validation |
-| ⏰ **Auto-Expiration** | QR codes automatically expire after class end time |
-| 🔒 **Enrollment Validation** | Only enrolled students can mark attendance |
-| 📈 **Attendance Analytics** | Detailed records filterable by class, date, and status |
+The default file is `data/rollcall-live.json`. It starts empty. Earlier sample data in `data/rollcall.json` stays separate. Set `ROLLCALL_FILE` to change the path. Keep the file private, outside the public directory, and back it up. Access codes and passwords are stored as salted hashes. Login cookies expire after 12 hours.
 
----
-
-## 🛠️ Tech Stack
-
-- **Framework**: Next.js 14 (App Router)
-- **Language**: TypeScript
-- **Styling**: Tailwind CSS
-- **QR Generation**: qrcode.react
-- **QR Scanning**: html5-qrcode
-- **Date Handling**: date-fns
-- **Deployment**: Vercel
-
----
-
-## 🚀 Quick Start
-
-### Prerequisites
-
-- Node.js 18+
-- npm or yarn
-
-### Installation
-
-```bash
-# Clone the repository
-git clone https://github.com/ArnavTheExploit/RollCall.git
-cd RollCall
-
-# Install dependencies
-npm install
-
-# Start development server
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) to view the application.
-
-### Production Build
-
-```bash
-npm run build
-npm start
-```
-
----
-
-## 📁 Project Structure
-
-```
-RollCall/
-├── app/
-│   ├── page.tsx                 # Main dashboard
-│   ├── teacher-dashboard/       # Teacher portal
-│   ├── student/dashboard/       # Student portal
-│   ├── scan/                    # QR scanner
-│   ├── students/                # Students list
-│   ├── teachers/                # Teachers list
-│   └── attendance/              # Attendance records
-├── components/
-│   ├── Logo.tsx                 # Brand logo
-│   └── Navigation.tsx           # Navigation bar
-├── data/
-│   └── mockData.ts              # Mock data & utilities
-└── public/                      # Static assets
-```
-
----
-
-## 👥 User Roles
-
-### 🎓 For Teachers
-
-1. **Create Class Sessions**
-   - Navigate to Teacher Dashboard
-   - Set subject, date, time, and duration
-   - Select enrolled students
-   - QR code is automatically generated
-
-2. **Manage Attendance**
-   - Display QR code for students to scan
-   - View real-time attendance records
-   - Filter and export attendance data
-
-### 📚 For Students
-
-1. **Mark Attendance**
-   - Go to Scan QR page
-   - Grant camera permission
-   - Scan the class QR code
-   - Receive instant confirmation
-
-2. **Track Progress**
-   - View attendance percentage by subject
-   - See upcoming and ongoing classes
-   - Review attendance history
-
----
-
-## 🔐 How It Works
-
-```
-┌─────────────┐     ┌──────────────┐     ┌─────────────┐
-│   Teacher   │────▶│  QR Code     │────▶│   Student   │
-│   creates   │     │  generated   │     │   scans     │
-│   session   │     │  for class   │     │   QR code   │
-└─────────────┘     └──────────────┘     └─────────────┘
-                           │                     │
-                           ▼                     ▼
-                    ┌──────────────┐     ┌─────────────┐
-                    │  Time-based  │     │  Validates  │
-                    │  expiration  │     │  enrollment │
-                    └──────────────┘     │  + records  │
-                                         │  attendance │
-                                         └─────────────┘
-```
-
-### Key Validations
-- ✅ Student must be enrolled in the class
-- ✅ QR code must be within valid time window
-- ✅ No duplicate attendance for same session
-- ✅ Automatic present/late status based on time
-
----
-
-## 🌐 Browser Support
-
-| Browser | Support |
-|---------|---------|
-| Chrome | ✅ Full support |
-| Firefox | ✅ Full support |
-| Safari | ✅ Full support |
-| Edge | ✅ Full support |
-
-> **Note**: Camera access requires HTTPS in production (localhost works for development)
-
----
-
-## 🔮 Future Enhancements
-
-- [ ] Backend API integration for persistent storage
-- [ ] User authentication system
-- [ ] Email notifications for attendance
-- [ ] Mobile app (React Native)
-- [ ] Export to Excel/PDF
-
----
-
-## 📄 License
-
-This project is created for educational and demonstration purposes.
-
----
-
-<p align="center">
-  Made with ❤️ by <a href="https://github.com/ArnavTheExploit">Arnav</a>
-</p>
+Stop the development server before running `npm run build`, then run `npm test` and `npm start`. Tests use a separate temporary database. Use one server process on writable persistent storage. Use HTTPS for remote camera access.
