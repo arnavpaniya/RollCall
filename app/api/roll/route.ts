@@ -21,7 +21,9 @@ import {
   rotationMs,
 } from "@/data/model";
 import {
+  getMetaAndSessionUser,
   loadStateFromSupabase,
+  setCachedState,
   replaceStateInSupabase,
   bumpRevision,
   upsertPeople,
@@ -91,12 +93,26 @@ async function handle(req: NextRequest, receivedAt: number) {
   )
     return new NextResponse(null, { status: 204 });
   // A phone opening a QR for the first time only needs the login form.
-  if (req.method === "GET" && !req.cookies.get("roll")?.value) {
+  const token = req.cookies.get("roll")?.value || "";
+  if (req.method === "GET" && !token) {
     if (req.nextUrl.searchParams.has("events"))
       return new NextResponse(null, { status: 204 });
     return response(req, fresh(), "");
   }
-  const { state } = await loadStateFromSupabase();
+  const today = dayOf();
+  const post = req.method === "POST";
+  const { meta, user: sessionUser } = await getMetaAndSessionUser(token);
+  if (meta && !post && sessionUser) {
+    const fastRevision =
+      meta.revision + "-" + today + "-" + Math.floor(Date.now() / rotationMs);
+    if (
+      req.headers.get("x-roll-revision") === fastRevision &&
+      req.headers.get("x-roll-user") === sessionUser
+    ) {
+      return new NextResponse(null, { status: 204 });
+    }
+  }
+  const { state } = await loadStateFromSupabase(meta);
   if (state.format !== "practice")
     return fail("Use a separate database for practice sign-ins.", 409);
 
@@ -119,15 +135,12 @@ async function handle(req: NextRequest, receivedAt: number) {
       upsertRecords(finalizedRecords),
     ]);
     await bumpRevision(state.revision);
+    setCachedState(state);
     listeners.forEach((publish) => publish());
   }
 
   const { people, sessions, records, tokens } = state;
-  const today = dayOf();
-  const token = req.cookies.get("roll")?.value || "";
   let user = tokens[token]?.until > Date.now() ? tokens[token].id : "";
-
-  const post = req.method === "POST";
   if (!post && req.nextUrl.searchParams.has("events")) {
     if (!user) return new NextResponse(null, { status: 204 });
     return changes(req.signal);
@@ -270,6 +283,7 @@ async function handle(req: NextRequest, receivedAt: number) {
         sample.revision = randomBytes(8).toString("hex");
         Object.assign(state, sample);
         await replaceStateInSupabase(state);
+        setCachedState(state);
         listeners.forEach((publish) => publish());
         return response(req, state, user);
       } else if (b.action === "close") {
@@ -377,6 +391,7 @@ async function handle(req: NextRequest, receivedAt: number) {
       insertChanges(newChanges),
     ]);
     await bumpRevision(state.revision);
+    setCachedState(state);
     listeners.forEach((publish) => publish());
   }
 

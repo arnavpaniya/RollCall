@@ -17,7 +17,7 @@ export default function Scanner({ scan }: { scan: (code: string) => void }) {
         const reader = new Html5Qrcode("camera");
         await reader.start(
           { facingMode: "environment" },
-          { fps: 8 },
+          { fps: 12 },
           (code) => {
             if (!gone && !done) {
               done = true;
