@@ -60,7 +60,7 @@ export default function Landing({
       <div className="hero">
         <div className="eyebrow">
           <ScanLine />
-          QR attendance
+          BMSIT · QR attendance
         </div>
         <h1>
           Attendance made <em>simple.</em>
@@ -122,8 +122,8 @@ export default function Landing({
                 <div>
                   <strong>Share one QR code</strong>
                   <p>
-                    Both portals display the same QR. Select Check in and scan
-                    it, or enter the session code.
+                    Both portals display the same QR. Select Scan QR in the
+                    active session to mark attendance.
                   </p>
                 </div>
               </div>

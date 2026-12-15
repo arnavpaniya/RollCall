@@ -1152,9 +1152,571 @@ dialog.login {
     padding: 25px;
   }
 }
-@media (min-width:761px) and (max-height:840px) {
-  .hero { padding: 35px 18px 30px; }
-  .hero h1 { font-size: min(6.5vw, 10vh); margin: 17px auto; }
-  .choices { margin-top: 24px; }
-  .campus { height: 42vh; }
+@media (min-width: 761px) and (max-height: 840px) {
+  .hero {
+    padding: 35px 18px 30px;
+  }
+  .hero h1 {
+    font-size: min(6.5vw, 10vh);
+    margin: 17px auto;
+  }
+  .choices {
+    margin-top: 24px;
+  }
+  .campus {
+    height: 42vh;
+  }
+}
+.studentSession {
+  display: grid;
+  grid-template-columns: 210px 1fr;
+  align-items: center;
+  gap: 12px 28px;
+  border: 1px solid #cdddfb;
+  background: linear-gradient(120deg, #f0f6ff, #fff 72%);
+}
+.qrFrame {
+  grid-area: 1/1/3/2;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--line);
+}
+.qrFrame svg {
+  display: block;
+}
+.sessionInfo {
+  align-self: end;
+}
+.sessionInfo h2 {
+  font-size: 21px;
+  margin: 8px 0 2px;
+}
+.scanOptions,
+.sessionResult {
+  align-self: start;
+}
+.scanOptions p {
+  max-width: 410px;
+}
+.scanOptions .row {
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .studentSession {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    text-align: center;
+    padding: 16px 10px;
+  }
+  .qrFrame {
+    grid-area: auto;
+  }
+  .scanOptions .row {
+    justify-content: center;
+    gap: 6px;
+  }
+  .scanOptions button {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+
+/* Campus dashboards */
+.campusName {
+  margin: -8px 0 0 13px;
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 550;
+}
+.bottomNav {
+  display: none;
+}
+.liveStrip,
+.cohorts,
+.downloads,
+.liveList .row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cohorts select {
+  font-size: 13px;
+  min-height: 36px;
+  padding: 0 9px;
+}
+.liveStrip button {
+  color: #08735a;
+  background: #e3f9f1;
+  border: 1px solid #bbeddc;
+  white-space: normal;
+  text-align: left;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.liveStrip i {
+  width: 8px;
+  height: 8px;
+  background: #12b981;
+  border-radius: 50%;
+  box-shadow: 0 0 0 4px #12b98125;
+  flex-shrink: 0;
+}
+.session {
+  width: min(94vw, 620px);
+}
+.session fieldset {
+  gap: 11px;
+}
+.liveList {
+  text-align: left;
+  border-block: 1px solid var(--line);
+  padding: 12px 0;
+}
+.liveList > .row {
+  margin: 10px 0;
+}
+.liveList button,
+.calendar button,
+.schedule .tabs button {
+  font-size: 12px;
+  min-height: 32px;
+  padding: 0 9px;
+}
+.liveList button.selected {
+  background: var(--blue);
+  color: white;
+}
+.liveRows {
+  overflow: auto;
+  max-height: 168px;
+}
+.liveRows .row {
+  font-size: 13px;
+  padding: 6px;
+  border-top: 1px solid var(--line);
+}
+.qrDisplay {
+  background: white;
+  max-width: 210px;
+  margin: auto;
+  border-radius: 12px;
+  overflow: hidden;
+}
+.qrDisplay svg {
+  display: block;
+}
+.qrTimer {
+  color: #204bad;
+  font-weight: 600;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 0 10px;
+  text-align: center;
+}
+.session .downloads {
+  justify-content: center;
+}
+.session fieldset button svg {
+  margin: 0;
+}
+.studentGrid,
+.subjectGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+}
+.overview,
+.calendar {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+}
+.dial {
+  border-radius: 100%;
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+.dial b {
+  width: 106px;
+  height: 106px;
+  background: var(--panel, white);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  font-size: 26px;
+}
+.overall {
+  gap: 24px;
+}
+.overall strong {
+  font-size: 18px;
+}
+.overall p {
+  margin: 5px 0;
+}
+.overview label {
+  display: grid;
+  gap: 7px;
+  font-weight: 570;
+}
+.goal,
+.warning {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #e6f9f0;
+  border-radius: 10px;
+  padding: 13px;
+  font-size: 13px;
+  color: #057151;
+}
+.goal svg {
+  flex-shrink: 0;
+}
+.goal.danger,
+.warning {
+  color: #b32239;
+  background: #ffedf0;
+}
+.days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  gap: 6px;
+}
+.days button {
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  font-weight: 600;
+}
+.days button.picked {
+  outline: 2px solid var(--blue);
+}
+.calendar .row {
+  gap: 6px;
+}
+.calendar .badge {
+  font-size: 11px;
+}
+.subjectGrid {
+  margin-top: 20px;
+  gap: 22px 30px;
+}
+.meter {
+  position: relative;
+  height: 8px;
+  background: var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  margin: 8px 0;
+}
+.meter span {
+  height: 100%;
+  display: block;
+  background: #18b58c;
+  border-radius: 6px;
+}
+.meter:after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 75%;
+  width: 2px;
+  background: var(--ink);
+}
+.danger .meter span {
+  background: #f05966;
+}
+.danger small,
+.danger .toolbar strong:last-child {
+  color: #cb344d;
+}
+.schedule time {
+  font-weight: 650;
+  color: var(--blue);
+  min-width: 55px;
+}
+.room {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.schedule .item {
+  margin-top: 0;
+}
+.schedule .toolbar {
+  margin-bottom: 15px;
+}
+.schedule > small {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+button,
+article,
+input,
+select {
+  transition:
+    background-color 0.18s,
+    border-color 0.18s,
+    color 0.18s;
+}
+.item,
+.profile > div,
+.sessionInfo,
+.toolbar h2 {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.toast {
+  max-width: 95vw;
+  white-space: nowrap;
+}
+.toast.success {
+  background: #07835f;
+  box-shadow: 0 8px 30px #07835f44;
+  animation: success 0.38s ease-out;
+}
+.toast.success svg {
+  background: white;
+  color: #07835f;
+  border-radius: 50%;
+  padding: 2px;
+}
+@keyframes success {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 20px) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.content > article,
+.dialog,
+.login[open] {
+  animation: enter 0.25s ease-out;
+}
+.loading:before,
+fieldset:disabled .primary:before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  margin-right: 8px;
+  animation: spin 0.7s linear infinite;
+}
+@media (max-width: 900px) {
+  .studentGrid {
+    grid-template-columns: 1fr;
+  }
+  .studentGrid .calendar {
+    min-height: 360px;
+  }
+}
+@media (max-width: 760px) {
+  .bottomNav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 2;
+    background: white;
+    border-top: 1px solid var(--line);
+    padding: 6px 5px calc(6px + env(safe-area-inset-bottom));
+  }
+  .bottomNav button {
+    flex: 1;
+    flex-direction: column;
+    padding: 5px 0;
+    gap: 4px;
+    font-size: 11px;
+    min-height: 49px;
+    justify-content: center;
+    margin: 0;
+  }
+  .shell .content {
+    padding-bottom: calc(92px + env(safe-area-inset-bottom));
+  }
+  .toast {
+    bottom: 84px;
+  }
+  .subjectGrid {
+    grid-template-columns: 1fr;
+  }
+  .overall {
+    gap: 13px;
+  }
+  .dial {
+    width: 106px;
+    height: 106px;
+  }
+  .dial b {
+    width: 86px;
+    height: 86px;
+    font-size: 22px;
+  }
+  .overall strong {
+    font-size: 16px;
+  }
+  .cohorts {
+    width: 100%;
+    gap: 5px;
+  }
+  .cohorts select {
+    font-size: 11.5px;
+    padding: 0 3px;
+    flex: 1;
+  }
+  .shell article:not(.tablecard):not(.studentSession):not(.dialog) {
+    padding: 15px;
+  }
+  .schedule .item {
+    font-size: 13px;
+  }
+  .studentSession .qrFrame {
+    height: auto;
+  }
+  .liveList > .row {
+    gap: 4px;
+  }
+  .liveList button {
+    padding: 0 6px;
+  }
+}
+[data-theme="dark"] {
+  --ink: #e9f0ff;
+  --muted: #a5b4cf;
+  --line: #2a3853;
+  --panel: #152139;
+  --blue: #84aaff;
+}
+[data-theme="dark"] body {
+  background: #0c1526;
+}
+[data-theme="dark"]
+  :is(
+    aside,
+    header,
+    article,
+    .bottomNav,
+    dialog.login,
+    input,
+    select,
+    .search,
+    .select,
+    .date,
+    button:not(.primary, .chosen, .selected, .Present, .Absent, .Late)
+  ) {
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--line);
+}
+[data-theme="dark"] .shell :is(td, th, .item, .liveList, .profile) {
+  border-color: var(--line);
+}
+[data-theme="dark"] button.primary,
+[data-theme="dark"] .liveList button.selected {
+  background: #345fee;
+  color: white;
+  border-color: #345fee;
+}
+[data-theme="dark"]
+  :is(.shell, .login)
+  :is(
+    strong,
+    td,
+    th,
+    .metrics strong,
+    .legend,
+    .hero p,
+    .school,
+    .tabs button,
+    .brand,
+    .profile,
+    h2
+  ) {
+  color: var(--ink);
+}
+[data-theme="dark"]
+  :is(
+    .tabs,
+    th,
+    .count,
+    .tabs button.selected,
+    nav button.chosen,
+    .shell button:hover:not(.primary),
+    .days button:not(.Present, .Absent, .Late)
+  ) {
+  background: #243653;
+  color: #bdd2ff;
+}
+[data-theme="dark"] :is(.tabs button.selected, nav button.chosen) {
+  background: #304d83;
+}
+[data-theme="dark"] .shell .studentSession {
+  background: linear-gradient(135deg, #192e51, #152139);
+}
+[data-theme="dark"] :is(.gridline span, .point small) {
+  color: #acbcdb;
+}
+[data-theme="dark"] .gridline {
+  border-color: #334562;
+}
+[data-theme="dark"] .landing {
+  background: linear-gradient(#0b1832, #1c477b 65%, #5981ba);
+}
+[data-theme="dark"] .hero h1,
+[data-theme="dark"] .hero p {
+  color: #f1f6ff;
+}
+[data-theme="dark"] .hero em {
+  color: #96c1ff;
+}
+[data-theme="dark"] .campus {
+  filter: brightness(0.8) saturate(0.8);
+}
+[data-theme="dark"] :is(.danger small, .danger .toolbar strong:last-child) {
+  color: #ff98a5;
+}
+[data-theme="dark"] input,
+[data-theme="dark"] select {
+  color-scheme: dark;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *:before,
+  *:after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

@@ -89,9 +89,24 @@ export default function Charts({
     };
   });
   const { counts, total, rate } = series[period - 1];
-  const minimum = Math.min(...series.map((x) => x.rate)) >= 60 ? 60 : 0;
+  const marked = series.filter((x) => x.total);
+  const minimum =
+    marked.length && Math.min(...marked.map((x) => x.rate)) >= 60 ? 60 : 0;
   const { points, path } = curve(
-    series.map((x) => x.rate),
+    series.map((x, i) => {
+      if (x.total) return x.rate;
+      const before = series
+        .slice(0, i)
+        .reverse()
+        .find((p) => p.total);
+      const after = series.slice(i + 1).find((p) => p.total);
+      if (!before || !after) return before?.rate ?? after?.rate ?? 0;
+      return (
+        before.rate +
+        ((after.rate - before.rate) * (i - series.indexOf(before))) /
+          (series.indexOf(after) - series.indexOf(before))
+      );
+    }),
     600,
     180,
     minimum,
@@ -102,9 +117,11 @@ export default function Charts({
     <>
       <section className="metrics">
         {[Users, UserCheck, UserX, Clock3].map((Icon, i) => {
-          const values = series
+          const values = marked
             .slice(-7)
             .map((x) => (i ? x.counts[i - 1] : x.total));
+          if (!values.length) values.push(0);
+          if (values.length === 1) values.push(values[0]);
           const spark = curve(
             values,
             90,
@@ -173,7 +190,11 @@ export default function Charts({
                 </div>
               ),
             )}
-            <Area path={path} width={600} height={180} id="main" />
+            {marked.length ? (
+              <Area path={path} width={600} height={180} id="main" />
+            ) : (
+              <p className="empty">No marks in this period</p>
+            )}
             {points.map(([x, y], i) => (
               <div
                 className="point"
@@ -182,7 +203,7 @@ export default function Charts({
                 onMouseEnter={() => setHover(i)}
                 onClick={() => setHover(i)}
               >
-                {(period === 7 || hover === i) && (
+                {series[i].total > 0 && (period === 7 || hover === i) && (
                   <i style={{ top: y / 1.8 + "%" }} />
                 )}
                 {(i % Math.ceil(period / 7) === 0 || i === period - 1) && (

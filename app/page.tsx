@@ -1,6 +1,10 @@
 "use client";
 import { useEffect, useState, useRef, FormEvent } from "react";
 import {
+  Moon,
+  Sun,
+  RefreshCw,
+  WifiOff,
   LayoutDashboard,
   ClipboardCheck,
   GraduationCap,
@@ -26,8 +30,16 @@ import {
   Menu,
   ChevronLeft,
 } from "lucide-react";
+import Progress, { Timetable } from "@/components/Progress";
+import { Reports } from "@/components/Reports";
+import {
+  Cohorts,
+  LiveList,
+  emptyFilters,
+  matches,
+} from "@/components/Register";
 import Landing from "@/components/Landing";
-import { QRCodeSVG } from "qrcode.react";
+import { SessionQR, StudentSession } from "@/components/SessionQR";
 import {
   View,
   Group,
@@ -109,6 +121,14 @@ function exportCSV(rows: string[][]) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
+function scannedSession(raw: string) {
+  try {
+    const url = new URL(raw);
+    if (url.origin === location.origin && url.pathname === "/")
+      return /^#check-in\/([a-f0-9]{24}\/[a-f0-9]{32})$/.exec(url.hash)?.[1];
+  } catch {}
+  return undefined;
+}
 export default function App() {
   const [data, setData] = useState<View>();
   const [page, setPage] = useState("Dashboard"),
@@ -129,22 +149,59 @@ export default function App() {
   const [offset, setOffset] = useState(0),
     [scan, setScan] = useState(false);
   const [portal, setPortal] = useState<Group | null>(null),
-    [code, setCode] = useState("");
+    [pendingSession, setPendingSession] = useState("");
+  const [dark, setDark] = useState(false);
+  const [cohort, setCohort] = useState(emptyFilters);
+  const [offline, setOffline] = useState(false);
+  useEffect(() => {
+    const disconnect = () => setOffline(true);
+    window.addEventListener("offline", disconnect);
+    return () => window.removeEventListener("offline", disconnect);
+  }, []);
+  const [limit, setLimit] = useState(12);
+  const [clockOffset, setClockOffset] = useState(0);
+  const [correction, setCorrection] = useState<{
+    id: string;
+    status: string;
+    before: string;
+  }>();
   const sequence = useRef(0);
+  const writing = useRef(false);
+  const [participants, setParticipants] = useState(emptyFilters);
+  useEffect(() => {
+    setDark(localStorage.getItem("roll-theme") === "dark");
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? "dark" : "light";
+  }, [dark]);
   async function request(body?: object) {
+    if (writing.current) return;
+    if (body) writing.current = true;
     const id = ++sequence.current;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
     if (body) setBusy(true);
     try {
       const res = await fetch(
         "/api/roll",
         body
           ? {
+              signal: controller.signal,
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify(body),
             }
-          : { cache: "no-store" },
+          : {
+              signal: controller.signal,
+              cache: "no-store",
+              headers: data
+                ? { "x-roll-revision": data.revision, "x-roll-user": data.user }
+                : {},
+            },
       );
+      if (id !== sequence.current) return;
+      setOffline(false);
+      if (res.status === 204) return;
       const result = await res.json();
       if (id !== sequence.current) return;
       if (!res.ok) {
@@ -152,17 +209,30 @@ export default function App() {
         if (res.status === 403 && result.error === "Sign in again.") {
           setModal("");
           setData(undefined);
-          void request();
+          setTimeout(() => void request(), 0);
         }
         return;
       }
+      if (data?.user && result.user !== data.user && !body) {
+        go("Dashboard");
+        setPortal(null);
+      }
       setData(result);
-      setError("");
+      setClockOffset(result.now - Date.now());
+      if (body || !data) setError("");
       return result as View;
     } catch {
-      setError("Could not reach the attendance server. Please try again.");
+      if (id === sequence.current) {
+        setOffline(true);
+        if (body || !data)
+          setError("Connection lost. Refresh before retrying.");
+      }
     } finally {
-      if (body) setBusy(false);
+      clearTimeout(timeout);
+      if (body) {
+        writing.current = false;
+        setBusy(false);
+      }
     }
   }
   useEffect(() => {
@@ -171,8 +241,8 @@ export default function App() {
     if (nav.includes(tab)) go(tab);
     if (url.has("student")) setPortal("Students");
     if (url.has("teacher")) setPortal("Teachers");
-    const incoming = url.get("code") || "";
-    setCode(incoming);
+    const incoming = scannedSession(location.href) || "";
+    setPendingSession(incoming);
     request().then((view) => {
       if (view?.user && (incoming || url.has("scan"))) {
         open("check");
@@ -183,11 +253,27 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (busy || (modal && modal !== "session") || !data?.user) return;
-    const timer = setInterval(() => {
-      if (!document.hidden) request();
-    }, 15000);
-    return () => clearInterval(timer);
-  }, [busy, modal, portal, data?.user]);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const events = new EventSource("/api/roll?events=1");
+    function update() {
+      clearTimeout(timer);
+      if (stopped) return;
+      if (!document.hidden) void request();
+      timer = setTimeout(update, events.readyState === 1 ? 5000 : 2000);
+    }
+    events.onmessage = update;
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("online", update);
+    timer = setTimeout(update, 2000);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      events.close();
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("online", update);
+    };
+  }, [busy, modal, portal, data?.user, data?.revision]);
   useEffect(() => {
     if (notice) {
       const t = setTimeout(() => setNotice(""), 3000);
@@ -196,7 +282,7 @@ export default function App() {
   }, [notice]);
   useEffect(() => {
     setOffset(0);
-  }, [query, filter, group, date, page]);
+  }, [query, filter, group, date, page, cohort]);
   useEffect(() => {
     function escape(e: KeyboardEvent) {
       if (e.key === "Escape" && !busy) {
@@ -212,6 +298,7 @@ export default function App() {
     setSid("");
     setError("");
     setScan(false);
+    setPendingSession("");
   }
   function go(name: string) {
     setMenu(false);
@@ -219,12 +306,15 @@ export default function App() {
     setQuery("");
     setFilter("");
     setPage(name);
+    setLimit(12);
+    setCohort(emptyFilters);
     setOffset(0);
     if (name === "Students" || name === "Teachers") setGroup(name);
     window.scrollTo(0, 0);
   }
   function open(name: string) {
     setError("");
+    if (name === "create") setParticipants(emptyFilters);
     setModal(name);
   }
   async function save(body: object, msg: string) {
@@ -242,7 +332,7 @@ export default function App() {
         {error ? (
           <button onClick={() => request()}>{error}</button>
         ) : (
-          "Opening workspace…"
+          <span className="loading">Opening workspace…</span>
         )}
       </div>
     );
@@ -250,11 +340,12 @@ export default function App() {
   const me = people.find((p) => p.id === user);
   const day = date || today;
   const staff = me?.group === "Teachers";
-  const roster = people.filter((p) => p.group === group);
+  const allPeople = people.filter((p) => p.group === group);
+  const roster = allPeople.filter((p) => matches(p, cohort));
   const students = people.filter((p) => p.group === "Students");
   const teachers = people.filter((p) => p.group === "Teachers");
   const session = sessions.find((s) => s.id === sid);
-  const active = (s: Session) => s.expires > Date.now();
+  const active = (s: Session) => s.expires > Date.now() + clockOffset;
   const key = sid || day;
   const list = session
     ? people.filter((p) => session.roster.includes(p.id))
@@ -275,6 +366,17 @@ export default function App() {
       (!filter || (records[day]?.[p.id]?.status || "Unmarked") === filter),
   );
   const count = (s: Session) => Object.keys(records[s.id] || {}).length;
+  function liveCount(s: Session) {
+    const ids = students.filter((p) => s.roster.includes(p.id));
+    return (
+      ids.filter((p) =>
+        ["Present", "Late"].includes(records[s.id]?.[p.id]?.status),
+      ).length +
+      "/" +
+      ids.length +
+      " students attended"
+    );
+  }
   function edit(id = "") {
     setSid(id);
     const initial = Object.fromEntries(
@@ -284,8 +386,19 @@ export default function App() {
     setPrevious(initial);
     open("mark");
   }
-  function download() {
-    const rows = [["Date", "ID", "Name", "Department", "Status", "Time"]];
+  function reportRows() {
+    const rows = [
+      [
+        "Date",
+        "ID",
+        "Name",
+        "Department",
+        "Semester",
+        "Section",
+        "Status",
+        "Time",
+      ],
+    ];
     for (const d of reports ? dates : [day])
       for (const p of filtered) {
         const mark = records[d]?.[p.id];
@@ -295,17 +408,62 @@ export default function App() {
             p.id,
             p.name,
             p.department,
+            p.semester || "—",
+            p.section || "—",
             mark?.status || "Unmarked",
             mark?.time || "",
           ]);
       }
-    exportCSV(rows);
+    return rows;
+  }
+  function download() {
+    exportCSV(reportRows());
+  }
+  function sessionRows() {
+    if (!session) return [];
+    return [
+      ["Subject", "Date", "Room", "Name", "ID", "Status", "Time"],
+      ...list.map((p) => [
+        session.subject,
+        session.day,
+        session.room || "—",
+        p.name,
+        p.id,
+        records[sid]?.[p.id]?.status || "Unmarked",
+        records[sid]?.[p.id]?.time || "",
+      ]),
+    ];
   }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
     const fields = Object.fromEntries(form);
-    if (modal === "create") {
+    if (modal === "reset") {
+      if (
+        await save(
+          { action: "reset", confirm: fields.confirm },
+          "Sample data restored",
+        )
+      ) {
+        go("Dashboard");
+        setDate("");
+        setFrom("");
+        setGroup("Students");
+      }
+    } else if (modal === "correct" && correction) {
+      const { id, status, before } = correction;
+      await save(
+        {
+          action: "mark",
+          key: day,
+          group,
+          marks: { [id]: status },
+          previous: { [id]: before },
+          reason: fields.reason,
+        },
+        "Correction recorded",
+      );
+    } else if (modal === "create") {
       const result = await save(
         {
           ...fields,
@@ -336,12 +494,14 @@ export default function App() {
           key,
           group,
           marks,
+          reason: fields.reason,
           previous,
         },
         "Attendance saved",
       );
-    } else if (modal === "check") check(code);
-    else {
+    } else if (modal === "check") {
+      if (pendingSession) await checkIn(pendingSession);
+    } else {
       const result = await save(
         {
           ...fields,
@@ -353,26 +513,34 @@ export default function App() {
       if (result) {
         setPortal(null);
         go("Dashboard");
-        if (code || location.search.includes("scan")) {
+        if (pendingSession || location.search.includes("scan")) {
+          setPendingSession(pendingSession);
           open("check");
-          setScan(!code);
+          setScan(!pendingSession);
         }
         history.replaceState(null, "", "/");
       }
     }
   }
-  async function check(raw: string) {
+  async function checkIn(raw: string) {
+    const [sessionId, ticket] = raw.split("/");
+    await save(
+      { action: "check", sessionId, ticket },
+      "Checked in successfully",
+    );
+  }
+  function check(raw: string) {
     setScan(false);
-    const value = raw.includes("?")
-      ? new URLSearchParams(raw.split("?")[1]).get("code")
-      : raw;
-    if (
-      await save(
-        { action: "check", code: value?.trim().toUpperCase() },
-        "Checked in successfully",
-      )
-    )
-      setCode("");
+    const id = scannedSession(raw);
+    if (!id) {
+      setError("Scan the QR for an active RollCall session.");
+      return;
+    }
+    if (sid && id.split("/")[0] !== sid) {
+      setError("Scan the QR for the selected session.");
+      return;
+    }
+    void checkIn(id);
   }
   const dateControl = (
     <label className="date">
@@ -413,16 +581,15 @@ export default function App() {
         submit={submit}
         error={error}
         busy={busy}
-        pending={!!code || location.search.includes("scan")}
+        pending={!!pendingSession || location.search.includes("scan")}
       />
     );
   const historyDays = Object.keys(records)
     .filter((d) => /^\d{4}-/.test(d) && records[d][user])
     .sort()
     .reverse();
-  const studentPresent = historyDays.filter(
-    (d) => records[d][user].status !== "Absent",
-  ).length;
+  const visibleSessions = sessions.filter((s) => staff || !active(s));
+  const navItems = staff ? nav.slice(0, 4) : nav.slice(0, 3);
   return (
     <div
       className={
@@ -432,6 +599,7 @@ export default function App() {
       {menu && <div className="shade" onClick={() => setMenu(false)} />}
       <aside>
         <Logo />
+        <div className="campusName">BMSIT · Bengaluru</div>
         <nav>
           <small>Workspace</small>
           {(staff ? nav : ["Dashboard", "Attendance", "Class sessions"]).map(
@@ -453,10 +621,21 @@ export default function App() {
           )}
         </nav>
         <div className="foot">
+          {staff && (
+            <button
+              onClick={() => {
+                setMenu(false);
+                open("reset");
+              }}
+            >
+              <RefreshCw />
+              Reset demo
+            </button>
+          )}
           <button
             onClick={async () => {
               setMenu(false);
-              setCode("");
+              setPendingSession("");
               if (await request({ action: "logout" })) {
                 setPortal(null);
                 go("Dashboard");
@@ -468,7 +647,7 @@ export default function App() {
             Sign out
           </button>
           <button className="profile" onClick={() => open("profile")}>
-            <span className="avatar">{me?.name[0]}</span>
+            {me && <Avatar person={me} />}
             <div>
               <strong>{me?.name}</strong>
               <small>{staff ? "Teacher" : "Student"}</small>
@@ -496,20 +675,58 @@ export default function App() {
             </button>
             <h1>{page}</h1>
           </div>
-          {staff ? (
-            <button className="primary" onClick={() => open("check")}>
-              <ScanLine />
-              Check in
+          <div className="row">
+            <button
+              className="bare"
+              aria-label={dark ? "Light mode" : "Dark mode"}
+              onClick={() => {
+                setDark(!dark);
+                localStorage.setItem("roll-theme", dark ? "light" : "dark");
+              }}
+            >
+              {dark ? <Sun /> : <Moon />}
             </button>
-          ) : (
             <div className="row school">
               <School />
-              Student portal
+              {staff ? "Teacher portal" : "Student portal"}
             </div>
-          )}
+          </div>
         </header>
         <div className="content">
+          {offline && (
+            <div className="row warning">
+              <WifiOff />
+              Offline · Showing the last synced records. Reconnecting…
+            </div>
+          )}
           {!modal && errorBox}
+          {staff && page === "Dashboard" && sessions.some(active) && (
+            <div className="liveStrip">
+              {sessions.filter(active).map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => {
+                    setSid(s.id);
+                    open("session");
+                  }}
+                >
+                  <i />
+                  {s.subject} · {s.room} · {liveCount(s)} <ChevronRight />
+                </button>
+              ))}
+            </div>
+          )}
+          {staff && page !== "Class sessions" && (
+            <div className="toolbar">
+              <Cohorts people={allPeople} value={cohort} change={setCohort} />
+              {reports && (
+                <Reports
+                  rows={reportRows}
+                  title={group + " " + start + " to " + day}
+                />
+              )}
+            </div>
+          )}
           {staff && !directory && page !== "Class sessions" && (
             <>
               <div className="toolbar">
@@ -520,6 +737,7 @@ export default function App() {
                       key={g}
                       onClick={() => {
                         setGroup(g);
+                        setCohort(emptyFilters);
                         setQuery("");
                         setFilter("");
                       }}
@@ -643,7 +861,14 @@ export default function App() {
                           <td>
                             <div className="row">
                               <Avatar person={p} />
-                              <strong>{p.name}</strong>
+                              <strong>
+                                {p.name}
+                                {p.semester && (
+                                  <small>
+                                    Sem {p.semester} · {p.section}
+                                  </small>
+                                )}
+                              </strong>
                             </div>
                           </td>
                           <td>{p.id}</td>
@@ -673,20 +898,27 @@ export default function App() {
                                         disabled={busy}
                                         aria-label={"Status for " + p.name}
                                         value={mark?.status || ""}
-                                        onChange={(e) =>
-                                          save(
-                                            {
-                                              action: "mark",
-                                              key: day,
-                                              group,
-                                              marks: { [p.id]: e.target.value },
-                                              previous: {
-                                                [p.id]: mark?.status || "",
+                                        onChange={(e) => {
+                                          const status = e.target.value;
+                                          if (mark) {
+                                            setCorrection({
+                                              id: p.id,
+                                              status,
+                                              before: mark.status,
+                                            });
+                                            open("correct");
+                                          } else
+                                            void save(
+                                              {
+                                                action: "mark",
+                                                key: day,
+                                                group,
+                                                marks: { [p.id]: status },
+                                                previous: { [p.id]: "" },
                                               },
-                                            },
-                                            "Attendance updated",
-                                          )
-                                        }
+                                              "Attendance updated",
+                                            );
+                                        }}
                                       >
                                         <option value="">Unmarked</option>
                                         {statuses.map((s) => (
@@ -740,41 +972,41 @@ export default function App() {
           )}
           {!staff && (
             <>
-              <div className="toolbar">
-                <h2>
-                  {me?.name} · {me?.id}
-                </h2>
-                <button className="primary" onClick={() => open("check")}>
-                  <ScanLine />
-                  Check in
-                </button>
-              </div>
-              {page === "Dashboard" && (
-                <article className="summary">
-                  <h2>My daily attendance</h2>
-                  <b>
-                    {historyDays.length
-                      ? Math.round(
-                          (100 * studentPresent) / historyDays.length,
-                        ) + "%"
-                      : "—"}
-                  </b>
-                  <p>
-                    {studentPresent} of {historyDays.length} marked days
-                    attended, including late arrivals
-                  </p>
-                </article>
+              <h2>
+                {me?.name} · {me?.id}
+              </h2>
+              {page !== "Attendance" &&
+                sessions.filter(active).map((s) => (
+                  <StudentSession
+                    key={s.id}
+                    session={s}
+                    offset={clockOffset}
+                    mark={records[s.id]?.[user]}
+                    busy={busy}
+                    openScanner={() => {
+                      setSid(s.id);
+                      setScan(true);
+                      open("check");
+                    }}
+                  />
+                ))}
+              {page !== "Class sessions" && <Progress data={data} />}
+              {page === "Dashboard" && me && (
+                <Timetable data={data} person={me} />
               )}
             </>
           )}
           {(page === "Class sessions" || (!staff && page === "Dashboard")) && (
             <article>
               <div className="toolbar">
-                <h2>Class sessions</h2>
+                <h2>{staff ? "Class sessions" : "Past sessions"}</h2>
                 {staff && addSession}
               </div>
               {!sessions.length && <p className="empty">No sessions yet.</p>}
-              {sessions.map((s) => (
+              {!staff && sessions.length > 0 && sessions.every(active) && (
+                <p className="empty">No past sessions yet.</p>
+              )}
+              {visibleSessions.slice(0, limit).map((s) => (
                 <div className="item" key={s.id}>
                   <span className="icon">
                     <BookOpen />
@@ -782,23 +1014,21 @@ export default function App() {
                   <div>
                     <strong>{s.subject}</strong>
                     <small>
-                      {s.teacher} · {pretty(s.day)} ·{" "}
+                      {s.teacher} · {s.room} · {pretty(s.day)} ·{" "}
                       {active(s) ? "Open" : "Closed"}
                     </small>
                   </div>
                   {s.roster.includes(user) && records[s.id]?.[user] && (
                     <Badge status={records[s.id][user].status} />
                   )}
-                  {staff || active(s) ? (
+                  {staff ? (
                     <button
                       onClick={() => {
                         setSid(s.id);
                         open("session");
                       }}
                     >
-                      {staff
-                        ? count(s) + "/" + s.roster.length + " marked"
-                        : "View QR"}{" "}
+                      {count(s) + "/" + s.roster.length + " marked"}{" "}
                       <ChevronRight />
                     </button>
                   ) : !records[s.id]?.[user] ? (
@@ -808,7 +1038,43 @@ export default function App() {
               ))}
             </article>
           )}
-          {!staff && page !== "Class sessions" && (
+          {(page === "Class sessions" || (!staff && page === "Dashboard")) &&
+            visibleSessions.length > limit && (
+              <button onClick={() => setLimit(limit + 20)}>
+                Show more sessions
+              </button>
+            )}
+          {staff && reports && (
+            <article>
+              <h2>Recent corrections</h2>
+              {!data.changes.some((c) => c.before) && (
+                <p>No corrections yet.</p>
+              )}
+              {data.changes
+                .filter((c) => c.before)
+                .slice(0, 12)
+                .map((c, i) => (
+                  <div className="item" key={i}>
+                    <div>
+                      <strong>
+                        {c.id} ·{" "}
+                        {sessions.find((s) => s.id === c.key)?.subject || c.key}
+                      </strong>
+                      <p>
+                        {c.before} → {c.after || "Unmarked"} · {c.reason}
+                      </p>
+                      <small>
+                        {c.by} ·{" "}
+                        {new Date(c.at).toLocaleString("en-IN", {
+                          timeZone: "Asia/Kolkata",
+                        })}
+                      </small>
+                    </div>
+                  </div>
+                ))}
+            </article>
+          )}
+          {!staff && page === "Attendance" && (
             <article>
               <h2>Daily history</h2>
               {!historyDays.length && <p>No attendance recorded.</p>}
@@ -824,6 +1090,21 @@ export default function App() {
           )}
         </div>
       </main>
+      <nav className="bottomNav">
+        {navItems.map((name, i) => {
+          const Icon = icons[i];
+          return (
+            <button
+              key={name}
+              onClick={() => go(name)}
+              className={name === page ? "chosen" : ""}
+            >
+              <Icon />
+              {name === "Class sessions" ? "Sessions" : name}
+            </button>
+          );
+        })}
+      </nav>
       {modal && (
         <div
           className="overlay"
@@ -840,6 +1121,8 @@ export default function App() {
               <h2>
                 {
                   {
+                    correct: "Correct attendance",
+                    reset: "Reset demo data",
                     mark: "Take attendance",
                     create: "New class session",
 
@@ -862,6 +1145,33 @@ export default function App() {
             {errorBox}
             <form onSubmit={submit}>
               <fieldset disabled={busy}>
+                {modal === "reset" && (
+                  <>
+                    <p>
+                      Replace the practice directory, sessions and attendance
+                      with fresh samples and sign out other devices. A backup is
+                      saved first.
+                    </p>
+                    <label>
+                      Type RESET to continue
+                      <input required name="confirm" pattern="RESET" />
+                    </label>
+                    <button className="primary">Restore sample data</button>
+                  </>
+                )}
+                {modal === "correct" && correction && (
+                  <>
+                    <p>
+                      {correction.id} · {correction.before} →{" "}
+                      {correction.status || "Unmarked"}
+                    </p>
+                    <label>
+                      Correction reason
+                      <input required name="reason" maxLength={240} />
+                    </label>
+                    <button className="primary">Save correction</button>
+                  </>
+                )}
                 {modal === "profile" && (
                   <p>
                     {me?.name} · {user} · {me?.department}
@@ -905,7 +1215,9 @@ export default function App() {
                               })
                             }
                           >
-                            <option value="">Unmarked</option>
+                            {!session?.finalized && (
+                              <option value="">Unmarked</option>
+                            )}
                             {statuses.map((s) => (
                               <option key={s}>{s}</option>
                             ))}
@@ -916,6 +1228,14 @@ export default function App() {
                         <p>People appear here after they sign in.</p>
                       )}
                     </div>
+                    {list.some(
+                      (p) => previous[p.id] && previous[p.id] !== draft[p.id],
+                    ) && (
+                      <label>
+                        Correction reason
+                        <input required name="reason" maxLength={240} />
+                      </label>
+                    )}
                     <button disabled={!list.length} className="primary">
                       Save attendance
                     </button>
@@ -926,6 +1246,10 @@ export default function App() {
                     <label>
                       Subject
                       <input name="subject" required maxLength={80} />
+                    </label>
+                    <label>
+                      Classroom
+                      <input name="room" placeholder="A-204" maxLength={40} />
                     </label>
                     <p>
                       Hosted by {me?.name}. Scan the same QR as your students to
@@ -942,16 +1266,27 @@ export default function App() {
                       </select>
                     </label>
                     <strong>Participants</strong>
+                    <Cohorts
+                      people={students}
+                      value={participants}
+                      change={setParticipants}
+                    />
                     <label className="row">
                       <input
                         type="checkbox"
                         name="includeNewStudents"
-                        defaultChecked
+                        key={JSON.stringify(participants)}
+                        defaultChecked={
+                          !Object.values(participants).some(Boolean)
+                        }
                       />
                       Include students who first sign in during this session
                     </label>
                     <div className="list">
-                      {[...teachers, ...students].map((p) => (
+                      {[
+                        ...teachers,
+                        ...students.filter((p) => matches(p, participants)),
+                      ].map((p) => (
                         <label className="row" key={p.id}>
                           <input
                             type="checkbox"
@@ -962,7 +1297,8 @@ export default function App() {
                             name="roster"
                             value={p.id}
                           />
-                          {p.name} · {p.id} · {p.group.slice(0, -1)}
+                          {p.name} · {p.id} ·{" "}
+                          {p.section ? "Section " + p.section : "Teacher"}
                         </label>
                       ))}
                     </div>
@@ -975,7 +1311,7 @@ export default function App() {
                 {modal === "session" && session && (
                   <>
                     <p>
-                      {session.teacher} ·{" "}
+                      {session.teacher} · {session.room} ·{" "}
                       {staff
                         ? count(session) +
                           " of " +
@@ -985,12 +1321,7 @@ export default function App() {
                     </p>
                     {active(session) ? (
                       <>
-                        <QRCodeSVG
-                          size={210}
-                          includeMargin
-                          value={location.origin + "/?code=" + session.code!}
-                        />
-                        <h1>{session.code}</h1>
+                        <SessionQR session={session} offset={clockOffset} />
                         <p>
                           Open until{" "}
                           {new Date(session.expires).toLocaleTimeString(
@@ -1007,13 +1338,13 @@ export default function App() {
                               type="button"
                               className="primary"
                               onClick={() => {
-                                setCode("");
+                                setPendingSession("");
                                 setScan(true);
                                 open("check");
                               }}
                             >
                               <ScanLine />
-                              Scan to check in
+                              Scan QR
                             </button>
                           ))}
                         {staff && (
@@ -1035,6 +1366,7 @@ export default function App() {
                     )}
                     {staff && (
                       <>
+                        <LiveList session={session} data={data} />
                         <button
                           type="button"
                           className="primary"
@@ -1042,55 +1374,50 @@ export default function App() {
                         >
                           View and edit attendance
                         </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            exportCSV([
-                              [
-                                "Subject",
-                                "Date",
-                                "Name",
-                                "ID",
-                                "Status",
-                                "Time",
-                              ],
-                              ...list.map((p) => [
-                                session.subject,
-                                session.day,
-                                p.name,
-                                p.id,
-                                records[sid]?.[p.id]?.status || "Unmarked",
-                                records[sid]?.[p.id]?.time || "",
-                              ]),
-                            ])
-                          }
-                        >
-                          <Download />
-                          Export session
-                        </button>
+                        <div className="row downloads">
+                          <Reports
+                            rows={sessionRows}
+                            title={session.subject + " " + session.day}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => exportCSV(sessionRows())}
+                          >
+                            <Download />
+                            CSV
+                          </button>
+                        </div>
                       </>
                     )}
                   </>
                 )}
                 {modal === "check" && (
                   <>
-                    {scan ? (
+                    {pendingSession ? (
+                      <>
+                        <p>
+                          Confirm attendance for{" "}
+                          {sessions.find(
+                            (s) => s.id === pendingSession.split("/")[0],
+                          )?.subject || "this session"}
+                          .
+                        </p>
+                        <button className="primary">Confirm attendance</button>
+                      </>
+                    ) : scan ? (
                       <Scanner scan={check} />
                     ) : (
-                      <button type="button" onClick={() => setScan(true)}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError("");
+                          setScan(true);
+                        }}
+                      >
                         <ScanLine />
                         Scan QR code
                       </button>
                     )}
-                    <label>
-                      Session code
-                      <input
-                        required
-                        value={code}
-                        onChange={(e) => setCode(e.target.value)}
-                      />
-                    </label>
-                    <button className="primary">Check in</button>
                   </>
                 )}
               </fieldset>
@@ -1099,7 +1426,10 @@ export default function App() {
         </div>
       )}
       {notice && (
-        <div className="toast" role="status">
+        <div
+          className={"toast " + (notice.startsWith("Checked") ? "success" : "")}
+          role="status"
+        >
           <Check />
           {notice}
         </div>

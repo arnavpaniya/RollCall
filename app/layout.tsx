@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "RollCall - QR Based Attendance System",
+  title: "RollCall · BMSIT Attendance",
   description:
     "Simple and efficient QR code-based attendance management system",
 };

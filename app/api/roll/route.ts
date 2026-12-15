@@ -8,7 +8,16 @@ import {
 import { rename } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 
-import { Roll, dayOf, statuses, Mark } from "@/data/model";
+import {
+  State,
+  fresh,
+  backup,
+  finish,
+  ticket,
+  displaySession,
+} from "@/data/attendance";
+import { addSamples } from "@/data/samples";
+import { courseGroup, dayOf, statuses, Mark, rotationMs } from "@/data/model";
 
 export const dynamic = "force-dynamic";
 const file = process.env.ROLLCALL_FILE || "data/rollcall-practice.json";
@@ -18,10 +27,6 @@ class AtomicFile extends FileAdapter {
     await rename(file + ".tmp", file);
   }
 }
-type State = Roll & {
-  tokens: Record<string, { id: string; until: number }>;
-  format: "practice";
-};
 const time = () =>
   new Date().toLocaleTimeString("en-GB", {
     hour: "2-digit",
@@ -47,24 +52,54 @@ async function handle(req: NextRequest) {
     ),
   );
   let state = await db.getObject<State>("/");
-  if (!state.people) {
-    state = {
-      people: [],
-      sessions: [],
-      records: {},
-      tokens: {},
-      format: "practice",
-    };
-    await db.push("/", state);
-  }
+  const initial = !state.people;
+  if (initial) state = fresh();
   if (state.format !== "practice")
     return fail("Use a separate file for practice sign-ins.", 409);
+  let dirty = false;
+  if (state.version !== 2) {
+    if (!initial) await backup(file, "upgrade");
+    for (const session of state.sessions)
+      Reflect.deleteProperty(session, "code");
+    state.changes ??= [];
+    state.secret ??= randomBytes(32).toString("hex");
+    addSamples(state);
+    state.version = 2;
+    dirty = true;
+  }
+  for (const s of state.sessions) {
+    if (!s.finalized && s.expires <= Date.now()) {
+      finish(state, s);
+      dirty = true;
+    }
+  }
+  async function persist() {
+    if (!initial) await backup(file, "daily");
+    state.revision = randomBytes(8).toString("hex");
+    await db.push("/", state);
+    listeners.forEach((publish) => publish());
+  }
+  if (dirty) await persist();
   const { people, sessions, records, tokens } = state;
   const today = dayOf();
   const token = req.cookies.get("roll")?.value || "";
   let user = tokens[token]?.until > Date.now() ? tokens[token].id : "";
 
   const post = req.method === "POST";
+  if (!post && req.nextUrl.searchParams.has("events")) {
+    if (!user) return new NextResponse(null, { status: 204 });
+    return changes(req.signal);
+  }
+  const revision =
+    state.revision + "-" + today + "-" + Math.floor(Date.now() / rotationMs);
+  if (
+    !post &&
+    user &&
+    req.headers.get("x-roll-revision") === revision &&
+    req.headers.get("x-roll-user") === user
+  )
+    return new NextResponse(null, { status: 204 });
+
   const b = post ? await req.json().catch(() => null) : {};
   if (
     post &&
@@ -88,6 +123,7 @@ async function handle(req: NextRequest) {
           name: "Student " + user.slice(-3),
           group,
           department: user.slice(5, 7),
+          ...courseGroup(user),
           email: "—",
         });
         for (const session of sessions) {
@@ -123,25 +159,42 @@ async function handle(req: NextRequest) {
     if (!user) return fail("Sign in again.", 403);
     if (b.action === "check") {
       const s = sessions.find(
-        (x) => x.code === b.code && x.expires > Date.now(),
+        (x) => x.id === b.sessionId && x.expires > Date.now(),
       );
       if (!s || !s.roster.includes(user))
-        return fail("Invalid or expired code, or you are not enrolled.");
+        return fail("Invalid or expired session, or you are not enrolled.");
+      if (b.ticket !== ticket(state, s.id))
+        return fail("QR expired. Scan the current QR to try again.");
       if (records[s.id][user]) return fail("Attendance already recorded.");
       const mark: Mark = { status: "Present", time: time() };
       records[s.id][user] = mark;
       records[s.day] ??= {};
-      records[s.day][user] ??= mark;
+      const current = records[s.day][user];
+      if (!current || current.automatic) records[s.day][user] = mark;
     } else {
       const teacher = people.find(
         (p) => p.id === user && p.group === "Teachers",
       );
       if (!teacher) return fail("Teacher access required.", 403);
       const group = b.group;
-      if (b.action === "close") {
+      if (b.action === "reset") {
+        if (b.confirm !== "RESET") return fail("Type RESET to confirm.");
+        await backup(file, "reset");
+        const sample = fresh();
+        sample.people.push(teacher);
+        addSamples(sample);
+        sample.tokens[token] = tokens[token];
+        sample.version = 2;
+        Object.assign(state, sample);
+        await persist();
+        return response(state, user);
+      } else if (b.action === "close") {
         const s = sessions.find((x) => x.id === b.id);
         if (!s) return fail("Session not found.");
-        s.expires = Date.now();
+        if (!s.finalized) {
+          s.expires = Date.now();
+          finish(state, s);
+        }
       } else if (b.action === "session") {
         const subject = typeof b.subject === "string" && b.subject.trim();
         const roster = people
@@ -163,11 +216,11 @@ async function handle(req: NextRequest) {
           id,
           subject,
           teacher: teacher.name,
+          room: typeof b.room === "string" ? b.room.trim().slice(0, 40) : "",
           roster,
           includeNewStudents: b.includeNewStudents === true,
           day: today,
           expires: Date.now() + b.minutes * 60000,
-          code: randomBytes(6).toString("hex").toUpperCase(),
         });
         records[id] = {};
       } else if (b.action === "mark") {
@@ -189,6 +242,23 @@ async function handle(req: NextRequest) {
             return fail("Invalid attendance.");
           if ((row[id]?.status || "") !== b.previous?.[id])
             return fail("Attendance changed. Reopen the register to refresh.");
+          if (s?.finalized && !status)
+            return fail("Closed sessions require a status.");
+          const before = row[id]?.status || "";
+          const reason =
+            typeof b.reason === "string" ? b.reason.trim().slice(0, 240) : "";
+          if (before && before !== status && !reason)
+            return fail("Please give a reason for this correction.");
+          if (before !== status)
+            state.changes.unshift({
+              key: b.key,
+              id,
+              before,
+              after: String(status),
+              reason,
+              by: user,
+              at: Date.now(),
+            });
           if (!status) delete row[id];
           else
             row[id] = {
@@ -200,26 +270,30 @@ async function handle(req: NextRequest) {
       } else return fail("Unknown action.");
     }
   }
-  if (post) await db.push("/", state);
+  if (post) await persist();
+  return response(state, user, cookie, b.action === "logout");
+}
+function response(state: State, user: string, cookie = "", logout = false) {
+  const { people, records, sessions } = state;
+  const today = dayOf();
+  const now = Date.now();
+  const revision =
+    state.revision + "-" + today + "-" + Math.floor(now / rotationMs);
   const staff = people.some((p) => p.id === user && p.group === "Teachers");
   const result = NextResponse.json({
     today,
+    now,
+    revision,
+    changes: state.changes.filter((c) => staff || c.id === user).slice(0, 100),
     user,
     people: staff
       ? people
-      : people
-          .filter((p) => p.id === user)
-          .map(({ name, id, department, group }) => ({
-            name,
-            id,
-            department,
-            group,
-          })),
+      : people.filter((p) => p.id === user).map((p) => ({ ...p, email: "" })),
     sessions: staff
-      ? sessions
+      ? sessions.map((s) => displaySession(state, s, now))
       : sessions
           .filter((s) => s.roster.includes(user))
-          .map((s) => ({ ...s, roster: [user] })),
+          .map((s) => ({ ...displaySession(state, s, now), roster: [user] })),
     records: staff
       ? records
       : Object.fromEntries(
@@ -228,7 +302,7 @@ async function handle(req: NextRequest) {
             .map(([key, r]) => [key, { [user]: r[user] }]),
         ),
   });
-  if (cookie || b.action === "logout")
+  if (cookie || logout)
     result.cookies.set("roll", cookie, {
       httpOnly: true,
       sameSite: "strict",
@@ -236,6 +310,43 @@ async function handle(req: NextRequest) {
       path: "/",
     });
   return result;
+}
+// Streams notify browsers of writes. Each browser fetches only its own view.
+const listeners = new Set<() => void>();
+function changes(signal: AbortSignal) {
+  const encoder = new TextEncoder();
+  let dispose = () => {};
+  const stream = new ReadableStream({
+    start(controller) {
+      function send(line: string) {
+        try {
+          controller.enqueue(encoder.encode(line + "\n\n"));
+        } catch {
+          dispose();
+        }
+      }
+      const publish = () => send("data: update");
+      const heartbeat = setInterval(() => send(": live"), 15000);
+      dispose = () => {
+        clearInterval(heartbeat);
+        listeners.delete(publish);
+        signal.removeEventListener("abort", dispose);
+      };
+      listeners.add(publish);
+      signal.addEventListener("abort", dispose, { once: true });
+      send(": ready");
+    },
+    cancel() {
+      dispose();
+    },
+  });
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
 }
 // Serialize read-modify-write operations in this single Node server.
 let queue = Promise.resolve();
