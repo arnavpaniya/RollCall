@@ -172,7 +172,7 @@ export default function App() {
     if (body) writing.current = true;
     const id = ++sequence.current;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 10000);
+    const timeout = setTimeout(() => controller.abort(), 25000);
     if (body) setBusy(true);
     try {
       const res = await fetch(
@@ -279,8 +279,13 @@ export default function App() {
     function update() {
       clearTimeout(timer);
       if (stopped) return;
-      if (!document.hidden) void request();
-      timer = setTimeout(update, events.readyState === 1 ? 5000 : 2000);
+      if (!document.hidden) void request().finally(schedule);
+      else schedule();
+    }
+    function schedule() {
+      if (stopped) return;
+      clearTimeout(timer);
+      timer = setTimeout(update, events.readyState === 1 ? 5000 : 2500);
     }
     events.onmessage = update;
     document.addEventListener("visibilitychange", update);

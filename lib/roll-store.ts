@@ -18,13 +18,31 @@ async function fetchAll<T>(
   ascending = true,
 ): Promise<T[]> {
   const sb = getSupabase();
-  const rows: T[] = [];
-  for (let from = 0; ; from += PAGE_SIZE) {
-    let q = sb.from(table).select("*").range(from, from + PAGE_SIZE - 1);
-    if (orderCol) q = q.order(orderCol, { ascending });
-    const data = assertOk(await q) as T[];
-    rows.push(...data);
-    if (data.length < PAGE_SIZE) break;
+  // Stable ordering is essential when a register spans multiple requests.
+  const page = (from: number) => {
+    let query = sb
+      .from(table)
+      .select("*", from === 0 ? { count: "exact" } : {})
+      .range(from, from + PAGE_SIZE - 1);
+    if (orderCol) query = query.order(orderCol, { ascending });
+    if (table === "records")
+      query = query.order("record_key").order("person_id");
+    return query;
+  };
+  const first = await page(0);
+  const rows = assertOk(first) as T[];
+  if (!rows.length) return rows;
+  const size = rows.length;
+  const count = first.count ?? size;
+  // Bound simultaneous requests, including on larger demo databases.
+  for (let offset = size; offset < count; offset += size * 8) {
+    const pages = await Promise.all(
+      Array.from(
+        { length: Math.min(8, Math.ceil((count - offset) / size)) },
+        (_, i) => page(offset + i * size),
+      ),
+    );
+    for (const result of pages) rows.push(...(assertOk(result) as T[]));
   }
   return rows;
 }
@@ -127,6 +145,10 @@ export async function replaceStateInSupabase(state: State): Promise<void> {
   await batchInsert("changes", changeRows);
 }
 
+// Reuse only snapshots whose revision is still current in Supabase.
+// Never share a mutable state between requests or cache a partial write.
+let snapshot: { state: State; until: number } | undefined;
+
 export async function loadStateFromSupabase(): Promise<{
   state: State;
   seeded: boolean;
@@ -151,6 +173,13 @@ export async function loadStateFromSupabase(): Promise<{
   }
 
   const meta = metaRows[0];
+  if (
+    snapshot &&
+    snapshot.until > Date.now() &&
+    snapshot.state.revision === meta.revision
+  ) {
+    return { state: structuredClone(snapshot.state), seeded: false };
+  }
 
   const [peopleRows, sessionRows, recordRows, tokenRows, changeRows] =
     await Promise.all([
@@ -162,7 +191,7 @@ export async function loadStateFromSupabase(): Promise<{
         email: string;
         semester: string | null;
         section: string | null;
-      }>("people"),
+      }>("people", "id"),
       fetchAll<{
         id: string;
         subject: string;
@@ -185,7 +214,7 @@ export async function loadStateFromSupabase(): Promise<{
         token: string;
         person_id: string;
         until: number;
-      }>("tokens"),
+      }>("tokens", "token"),
       fetchAll<{
         key: string;
         person_id: string;
@@ -244,20 +273,19 @@ export async function loadStateFromSupabase(): Promise<{
     at: Number(c.at),
   }));
 
-  return {
-    state: {
-      format: meta.format,
-      version: meta.version,
-      secret: meta.secret,
-      revision: meta.revision,
-      people,
-      sessions,
-      records,
-      tokens,
-      changes,
-    },
-    seeded: false,
+  const state: State = {
+    format: meta.format,
+    version: meta.version,
+    secret: meta.secret,
+    revision: meta.revision,
+    people,
+    sessions,
+    records,
+    tokens,
+    changes,
   };
+  snapshot = { state: structuredClone(state), until: Date.now() + 30000 };
+  return { state, seeded: false };
 }
 
 export async function bumpRevision(revision: string): Promise<void> {

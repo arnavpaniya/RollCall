@@ -1,9 +1,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { mkdtemp, readFile } = require("node:fs/promises");
+const practiceStore = require("./practice-store.cjs");
 const { randomUUID } = require("node:crypto");
-const { tmpdir } = require("node:os");
-const { join } = require("node:path");
+
 const http = require("node:http");
 
 test("Format-only portal login and shared QR attendance", async (t) => {
@@ -11,10 +10,7 @@ test("Format-only portal login and shared QR attendance", async (t) => {
   const realNow = Date.now;
   let clock = realNow();
   t.mock.method(Date, "now", () => clock);
-  const file = join(await mkdtemp(join(tmpdir(), "rollcall-")), "test.json");
-  Object.assign(process.env, {
-    ROLLCALL_FILE: file,
-  });
+  const tables = await practiceStore(t);
   const app = require("next")({ dev: false });
   await app.prepare();
   const server = http.createServer(app.getRequestHandler());
@@ -94,19 +90,33 @@ test("Format-only portal login and shared QR attendance", async (t) => {
   await student(check, 400);
   const view = await student(learner);
   assert.equal(view.people.length, 1);
-  assert.equal(view.sessions[0].id, s.id);
+  assert.ok(view.sessions.some((session) => session.id === s.id));
   assert.equal(view.records[today]?.[usn], undefined);
   await student(mark, 403);
-  assert.equal(view.sessions[0].qr.current, s.qr.current);
+  assert.equal(
+    view.sessions.find((session) => session.id === s.id).qr.current,
+    s.qr.current,
+  );
   clock += 30000;
   assert.match((await student(check, 400)).error, /expired/);
-  check.ticket = (await teacher()).sessions[0].qr.current;
+  check.ticket = (await teacher()).sessions.find(
+    (session) => session.id === s.id,
+  ).qr.current;
   assert.equal(check.ticket, s.qr.next);
   assert.notEqual(check.ticket, s.qr.current);
   await Promise.all([student(check), teacher(check)]);
   await teacher(check, 400);
   await student(check, 400);
-  const db = JSON.parse(await readFile(file, "utf8"));
+  const db = await teacher();
+  assert.ok(tables.records.length > 1000);
+  assert.equal(
+    Object.values(db.records).reduce(
+      (n, marks) => n + Object.keys(marks).length,
+      0,
+    ),
+    tables.records.length,
+  );
+
   assert.equal(db.records[today][email].status, "Present");
   assert.equal(db.records[s.id][email].status, "Present");
   assert.equal(db.records[today][usn].status, "Present");
@@ -143,11 +153,6 @@ test("Format-only portal login and shared QR attendance", async (t) => {
   assert.equal(reset.people.length, 42);
   assert.ok(!reset.sessions.some((x) => x.id === s.id));
   assert.equal((await student()).user, "");
-  const files = await require("node:fs/promises").readdir(
-    require("node:path").dirname(file),
-  );
-  assert.ok(files.some((f) => f.includes("reset-") && f.endsWith(".bak")));
-  assert.ok(files.includes("test.json." + today + ".bak"));
   await teacher({ action: "logout" });
   await teacher(mark, 403);
 });

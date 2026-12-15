@@ -81,7 +81,15 @@ function finalizeWithDiff(state: State, s: Session) {
   return addedRecords;
 }
 
-async function handle(req: NextRequest) {
+async function handle(req: NextRequest, receivedAt: number) {
+  // Vercel workers don't share an in-memory event stream. Clients automatically
+  // fall back to polling the shared revision when the stream returns 204.
+  if (
+    process.env.VERCEL &&
+    req.method === "GET" &&
+    req.nextUrl.searchParams.has("events")
+  )
+    return new NextResponse(null, { status: 204 });
   // A phone opening a QR for the first time only needs the login form.
   if (req.method === "GET" && !req.cookies.get("roll")?.value) {
     if (req.nextUrl.searchParams.has("events"))
@@ -99,7 +107,7 @@ async function handle(req: NextRequest) {
     mark: Mark;
   }> = [];
   for (const s of state.sessions) {
-    if (!s.finalized && s.expires <= Date.now()) {
+    if (!s.finalized && s.expires <= receivedAt) {
       finalizedRecords.push(...finalizeWithDiff(state, s));
       finalizedSessions.push(s);
     }
@@ -109,8 +117,8 @@ async function handle(req: NextRequest) {
     await Promise.all([
       upsertSessions(finalizedSessions),
       upsertRecords(finalizedRecords),
-      bumpRevision(state.revision),
     ]);
+    await bumpRevision(state.revision);
     listeners.forEach((publish) => publish());
   }
 
@@ -229,11 +237,11 @@ async function handle(req: NextRequest) {
     if (!user) return fail("Sign in again.", 403);
     if (b.action === "check") {
       const s = sessions.find(
-        (x) => x.id === b.sessionId && x.expires > Date.now(),
+        (x) => x.id === b.sessionId && x.expires > receivedAt && !x.finalized,
       );
       if (!s || !s.roster.includes(user))
         return fail("Invalid or expired session, or you are not enrolled.");
-      if (b.ticket !== ticket(state, s.id))
+      if (b.ticket !== ticket(state, s.id, Math.floor(receivedAt / rotationMs)))
         return fail("QR expired. Scan the current QR to try again.");
       records[s.id] ??= {};
       if (records[s.id][user]) return fail("Attendance already recorded.");
@@ -367,8 +375,8 @@ async function handle(req: NextRequest) {
       ...deletedRecords.map((d) => deleteRecord(d.record_key, d.person_id)),
       syncTokens(deletedTokens, addedToken),
       insertChanges(newChanges),
-      bumpRevision(state.revision),
     ]);
+    await bumpRevision(state.revision);
     listeners.forEach((publish) => publish());
   }
 
@@ -462,8 +470,9 @@ function changes(signal: AbortSignal) {
 // Serialize read-modify-write operations in this single Node server.
 let queue = Promise.resolve();
 function request(req: NextRequest) {
+  const receivedAt = Date.now();
   const result = queue
-    .then(() => handle(req))
+    .then(() => handle(req, receivedAt))
     .catch((err: unknown) => {
       console.error(
         "RollCall request failed",
