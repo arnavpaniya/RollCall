@@ -38,6 +38,7 @@ import {
   emptyFilters,
   matches,
 } from "@/components/Register";
+import { scannedSession } from "@/lib/check-in";
 import Landing from "@/components/Landing";
 import { SessionQR, StudentSession } from "@/components/SessionQR";
 import {
@@ -121,14 +122,6 @@ function exportCSV(rows: string[][]) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
-function scannedSession(raw: string) {
-  try {
-    const url = new URL(raw);
-    if (url.origin === location.origin && url.pathname === "/")
-      return /^#check-in\/([a-f0-9]{24}\/[a-f0-9]{32})$/.exec(url.hash)?.[1];
-  } catch {}
-  return undefined;
-}
 export default function App() {
   const [data, setData] = useState<View>();
   const [page, setPage] = useState("Dashboard"),
@@ -202,6 +195,14 @@ export default function App() {
       if (id !== sequence.current) return;
       setOffline(false);
       if (res.status === 204) return;
+      if (!res.headers.get("content-type")?.includes("application/json")) {
+        setError(
+          "Attendance service unavailable (HTTP " +
+            res.status +
+            "). Please retry.",
+        );
+        return;
+      }
       const result = await res.json();
       if (id !== sequence.current) return;
       if (!res.ok) {
@@ -225,7 +226,11 @@ export default function App() {
       if (id === sequence.current) {
         setOffline(true);
         if (body || !data)
-          setError("Connection lost. Refresh before retrying.");
+          setError(
+            controller.signal.aborted
+              ? "Attendance server timed out. Please retry."
+              : "Could not reach the attendance server. Check the connection and retry.",
+          );
       }
     } finally {
       clearTimeout(timeout);
@@ -251,6 +256,21 @@ export default function App() {
       }
     });
   }, []);
+  useEffect(() => {
+    function followLink() {
+      const proof = scannedSession(location.href);
+      if (!proof) return;
+      setSid("");
+      setScan(false);
+      setPendingSession(proof);
+      if (data?.user) {
+        open("check");
+        history.replaceState(null, "", "/");
+      }
+    }
+    window.addEventListener("hashchange", followLink);
+    return () => window.removeEventListener("hashchange", followLink);
+  }, [data?.user]);
   useEffect(() => {
     if (busy || (modal && modal !== "session") || !data?.user) return;
     let stopped = false;
@@ -980,6 +1000,7 @@ export default function App() {
                   <StudentSession
                     key={s.id}
                     session={s}
+                    origin={data.qrOrigin}
                     offset={clockOffset}
                     mark={records[s.id]?.[user]}
                     busy={busy}
@@ -1321,7 +1342,11 @@ export default function App() {
                     </p>
                     {active(session) ? (
                       <>
-                        <SessionQR session={session} offset={clockOffset} />
+                        <SessionQR
+                          session={session}
+                          offset={clockOffset}
+                          origin={data.qrOrigin}
+                        />
                         <p>
                           Open until{" "}
                           {new Date(session.expires).toLocaleTimeString(

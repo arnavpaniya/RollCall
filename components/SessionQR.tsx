@@ -6,9 +6,11 @@ import { rotationMs, type Session, type Mark } from "@/data/model";
 export function SessionQR({
   session,
   offset,
+  origin,
 }: {
   session: Session;
   offset: number;
+  origin?: string;
 }) {
   const [now, setNow] = useState(() => Date.now() + offset);
   useEffect(() => {
@@ -33,7 +35,9 @@ export function SessionQR({
       <QRCodeSVG
         size={210}
         includeMargin
-        value={location.origin + "/#check-in/" + session.id + "/" + stamp}
+        value={
+          (origin || location.origin) + "/check-in#" + session.id + "/" + stamp
+        }
       />
       <div className="qrTimer">
         {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} left · QR{" "}
@@ -49,11 +53,13 @@ export function StudentSession({
   busy,
   openScanner,
   offset,
+  origin,
 }: {
   session: Session;
   mark?: Mark;
   busy: boolean;
   offset: number;
+  origin?: string;
   openScanner: () => void;
 }) {
   return (
@@ -76,7 +82,7 @@ export function StudentSession({
         </p>
       </div>
       <div className="qrFrame">
-        <SessionQR session={session} offset={offset} />
+        <SessionQR session={session} offset={offset} origin={origin} />
       </div>
       {mark ? (
         <strong className="sessionResult" role="status">

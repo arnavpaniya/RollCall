@@ -1,40 +1,49 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  ConfigWithAdapter,
-  JsonAdapter,
-  FileAdapter,
-  JsonDB,
-} from "node-json-db";
-import { rename } from "node:fs/promises";
+import { qrOrigin } from "@/lib/qr-origin";
 import { randomBytes } from "node:crypto";
 
 import {
   State,
   fresh,
-  backup,
   finish,
   ticket,
   displaySession,
 } from "@/data/attendance";
 import { addSamples } from "@/data/samples";
-import { courseGroup, dayOf, statuses, Mark, rotationMs } from "@/data/model";
+import {
+  courseGroup,
+  dayOf,
+  statuses,
+  Mark,
+  Person,
+  Session,
+  Change,
+  rotationMs,
+} from "@/data/model";
+import {
+  loadStateFromSupabase,
+  replaceStateInSupabase,
+  bumpRevision,
+  upsertPeople,
+  upsertSessions,
+  upsertRecords,
+  deleteRecord,
+  syncTokens,
+  insertChanges,
+} from "@/lib/roll-store";
 
 export const dynamic = "force-dynamic";
-const file = process.env.ROLLCALL_FILE || "data/rollcall-practice.json";
-class AtomicFile extends FileAdapter {
-  async writeAsync(data: string) {
-    await new FileAdapter(file + ".tmp", true).writeAsync(data);
-    await rename(file + ".tmp", file);
-  }
-}
+
 const time = () =>
   new Date().toLocaleTimeString("en-GB", {
     hour: "2-digit",
     minute: "2-digit",
     timeZone: "Asia/Kolkata",
   });
+
 const fail = (error: string, status = 400) =>
   NextResponse.json({ error }, { status });
+
 function validDay(day: string) {
   return (
     /^\d{4}-\d\d-\d\d$/.test(day) &&
@@ -43,43 +52,68 @@ function validDay(day: string) {
     day <= dayOf()
   );
 }
-async function handle(req: NextRequest) {
-  const db = new JsonDB(
-    new ConfigWithAdapter(
-      new JsonAdapter(new AtomicFile(file, true), true),
-      true,
-      "/",
-    ),
-  );
-  let state = await db.getObject<State>("/");
-  const initial = !state.people;
-  if (initial) state = fresh();
-  if (state.format !== "practice")
-    return fail("Use a separate file for practice sign-ins.", 409);
-  let dirty = false;
-  if (state.version !== 2) {
-    if (!initial) await backup(file, "upgrade");
-    for (const session of state.sessions)
-      Reflect.deleteProperty(session, "code");
-    state.changes ??= [];
-    state.secret ??= randomBytes(32).toString("hex");
-    addSamples(state);
-    state.version = 2;
-    dirty = true;
-  }
-  for (const s of state.sessions) {
-    if (!s.finalized && s.expires <= Date.now()) {
-      finish(state, s);
-      dirty = true;
+
+function finalizeWithDiff(state: State, s: Session) {
+  const beforeSession = { ...(state.records[s.id] ?? {}) };
+  const beforeDaily = { ...(state.records[s.day] ?? {}) };
+  finish(state, s);
+  const addedRecords: Array<{
+    record_key: string;
+    person_id: string;
+    mark: Mark;
+  }> = [];
+  for (const id of s.roster) {
+    if (!beforeSession[id] && state.records[s.id]?.[id]) {
+      addedRecords.push({
+        record_key: s.id,
+        person_id: id,
+        mark: state.records[s.id][id],
+      });
+    }
+    if (!beforeDaily[id] && state.records[s.day]?.[id]) {
+      addedRecords.push({
+        record_key: s.day,
+        person_id: id,
+        mark: state.records[s.day][id],
+      });
     }
   }
-  async function persist() {
-    if (!initial) await backup(file, "daily");
+  return addedRecords;
+}
+
+async function handle(req: NextRequest) {
+  // A phone opening a QR for the first time only needs the login form.
+  if (req.method === "GET" && !req.cookies.get("roll")?.value) {
+    if (req.nextUrl.searchParams.has("events"))
+      return new NextResponse(null, { status: 204 });
+    return response(req, fresh(), "");
+  }
+  const { state } = await loadStateFromSupabase();
+  if (state.format !== "practice")
+    return fail("Use a separate database for practice sign-ins.", 409);
+
+  const finalizedSessions: Session[] = [];
+  const finalizedRecords: Array<{
+    record_key: string;
+    person_id: string;
+    mark: Mark;
+  }> = [];
+  for (const s of state.sessions) {
+    if (!s.finalized && s.expires <= Date.now()) {
+      finalizedRecords.push(...finalizeWithDiff(state, s));
+      finalizedSessions.push(s);
+    }
+  }
+  if (finalizedSessions.length) {
     state.revision = randomBytes(8).toString("hex");
-    await db.push("/", state);
+    await Promise.all([
+      upsertSessions(finalizedSessions),
+      upsertRecords(finalizedRecords),
+      bumpRevision(state.revision),
+    ]);
     listeners.forEach((publish) => publish());
   }
-  if (dirty) await persist();
+
   const { people, sessions, records, tokens } = state;
   const today = dayOf();
   const token = req.cookies.get("roll")?.value || "";
@@ -107,7 +141,20 @@ async function handle(req: NextRequest) {
       !req.headers.get("content-type")?.startsWith("application/json"))
   )
     return fail("Invalid request");
+
   let cookie = "";
+  const addedPeople: Person[] = [];
+  const updatedSessions: Session[] = [];
+  const upsertedRecords: Array<{
+    record_key: string;
+    person_id: string;
+    mark: Mark;
+  }> = [];
+  const deletedRecords: Array<{ record_key: string; person_id: string }> = [];
+  const deletedTokens: string[] = [];
+  let addedToken: { token: string; id: string; until: number } | undefined;
+  const newChanges: Change[] = [];
+
   if (b.action === "login") {
     // Format-only sign-in. Never persist the submitted DOB or password.
     const { group } = b;
@@ -118,17 +165,21 @@ async function handle(req: NextRequest) {
       if (typeof b.dob !== "string" || !validDay(b.dob) || b.dob >= today)
         return fail("Choose a valid date of birth in the past.");
       if (!people.some((p) => p.id === user)) {
-        people.push({
+        const person: Person = {
           id: user,
           name: "Student " + user.slice(-3),
           group,
           department: user.slice(5, 7),
           ...courseGroup(user),
           email: "—",
-        });
+        };
+        people.push(person);
+        addedPeople.push(person);
         for (const session of sessions) {
-          if (session.includeNewStudents && session.expires > Date.now())
+          if (session.includeNewStudents && session.expires > Date.now()) {
             session.roster.push(user);
+            updatedSessions.push(session);
+          }
         }
       }
     } else if (group === "Teachers") {
@@ -142,18 +193,37 @@ async function handle(req: NextRequest) {
           .split("@")[0]
           .replace(/[._+-]+/g, " ")
           .replace(/\b[a-z]/g, (c) => c.toUpperCase());
-        people.push({ id: user, name, group, department: "—", email: user });
+        const person: Person = {
+          id: user,
+          name,
+          group,
+          department: "—",
+          email: user,
+        };
+        people.push(person);
+        addedPeople.push(person);
       }
     } else return fail("Choose a valid portal.");
-    delete tokens[token];
-    for (const t in tokens) if (tokens[t].until <= Date.now()) delete tokens[t];
+
+    if (token && tokens[token]) {
+      delete tokens[token];
+      deletedTokens.push(token);
+    }
+    for (const t in tokens) {
+      if (tokens[t].until <= Date.now()) {
+        delete tokens[t];
+        deletedTokens.push(t);
+      }
+    }
     cookie = randomBytes(32).toString("hex");
-    tokens[cookie] = {
-      id: user,
-      until: Date.now() + 43200000,
-    };
+    const until = Date.now() + 43200000;
+    tokens[cookie] = { id: user, until };
+    addedToken = { token: cookie, id: user, until };
   } else if (b.action === "logout") {
-    delete tokens[token];
+    if (token && tokens[token]) {
+      delete tokens[token];
+      deletedTokens.push(token);
+    }
     user = "";
   } else if (post) {
     if (!user) return fail("Sign in again.", 403);
@@ -165,12 +235,17 @@ async function handle(req: NextRequest) {
         return fail("Invalid or expired session, or you are not enrolled.");
       if (b.ticket !== ticket(state, s.id))
         return fail("QR expired. Scan the current QR to try again.");
+      records[s.id] ??= {};
       if (records[s.id][user]) return fail("Attendance already recorded.");
       const mark: Mark = { status: "Present", time: time() };
       records[s.id][user] = mark;
+      upsertedRecords.push({ record_key: s.id, person_id: user, mark });
       records[s.day] ??= {};
       const current = records[s.day][user];
-      if (!current || current.automatic) records[s.day][user] = mark;
+      if (!current || current.automatic) {
+        records[s.day][user] = mark;
+        upsertedRecords.push({ record_key: s.day, person_id: user, mark });
+      }
     } else {
       const teacher = people.find(
         (p) => p.id === user && p.group === "Teachers",
@@ -179,21 +254,23 @@ async function handle(req: NextRequest) {
       const group = b.group;
       if (b.action === "reset") {
         if (b.confirm !== "RESET") return fail("Type RESET to confirm.");
-        await backup(file, "reset");
         const sample = fresh();
         sample.people.push(teacher);
         addSamples(sample);
-        sample.tokens[token] = tokens[token];
+        if (token && tokens[token]) sample.tokens[token] = tokens[token];
         sample.version = 2;
+        sample.revision = randomBytes(8).toString("hex");
         Object.assign(state, sample);
-        await persist();
-        return response(state, user);
+        await replaceStateInSupabase(state);
+        listeners.forEach((publish) => publish());
+        return response(req, state, user);
       } else if (b.action === "close") {
         const s = sessions.find((x) => x.id === b.id);
         if (!s) return fail("Session not found.");
         if (!s.finalized) {
           s.expires = Date.now();
-          finish(state, s);
+          upsertedRecords.push(...finalizeWithDiff(state, s));
+          updatedSessions.push(s);
         }
       } else if (b.action === "session") {
         const subject = typeof b.subject === "string" && b.subject.trim();
@@ -212,7 +289,7 @@ async function handle(req: NextRequest) {
         )
           return fail("Enter a subject and choose a duration.");
         const id = randomBytes(12).toString("hex");
-        sessions.unshift({
+        const created: Session = {
           id,
           subject,
           teacher: teacher.name,
@@ -221,8 +298,10 @@ async function handle(req: NextRequest) {
           includeNewStudents: b.includeNewStudents === true,
           day: today,
           expires: Date.now() + b.minutes * 60000,
-        });
+        };
+        sessions.unshift(created);
         records[id] = {};
+        updatedSessions.push(created);
       } else if (b.action === "mark") {
         const s = sessions.find((x) => x.id === b.key);
         if (
@@ -249,8 +328,8 @@ async function handle(req: NextRequest) {
             typeof b.reason === "string" ? b.reason.trim().slice(0, 240) : "";
           if (before && before !== status && !reason)
             return fail("Please give a reason for this correction.");
-          if (before !== status)
-            state.changes.unshift({
+          if (before !== status) {
+            const change: Change = {
               key: b.key,
               id,
               before,
@@ -258,22 +337,51 @@ async function handle(req: NextRequest) {
               reason,
               by: user,
               at: Date.now(),
-            });
-          if (!status) delete row[id];
-          else
-            row[id] = {
+            };
+            state.changes.unshift(change);
+            newChanges.push(change);
+          }
+          if (!status) {
+            delete row[id];
+            deletedRecords.push({ record_key: b.key, person_id: id });
+          } else {
+            const mark: Mark = {
               status: status as Mark["status"],
               time:
                 status === "Absent" || (!s && b.key !== today) ? "—" : time(),
             };
+            row[id] = mark;
+            upsertedRecords.push({ record_key: b.key, person_id: id, mark });
+          }
         }
       } else return fail("Unknown action.");
     }
   }
-  if (post) await persist();
-  return response(state, user, cookie, b.action === "logout");
+
+  if (post) {
+    state.revision = randomBytes(8).toString("hex");
+    await Promise.all([
+      upsertPeople(addedPeople),
+      upsertSessions(updatedSessions),
+      upsertRecords(upsertedRecords),
+      ...deletedRecords.map((d) => deleteRecord(d.record_key, d.person_id)),
+      syncTokens(deletedTokens, addedToken),
+      insertChanges(newChanges),
+      bumpRevision(state.revision),
+    ]);
+    listeners.forEach((publish) => publish());
+  }
+
+  return response(req, state, user, cookie, b.action === "logout");
 }
-function response(state: State, user: string, cookie = "", logout = false) {
+
+function response(
+  req: NextRequest,
+  state: State,
+  user: string,
+  cookie = "",
+  logout = false,
+) {
   const { people, records, sessions } = state;
   const today = dayOf();
   const now = Date.now();
@@ -282,6 +390,7 @@ function response(state: State, user: string, cookie = "", logout = false) {
   const staff = people.some((p) => p.id === user && p.group === "Teachers");
   const result = NextResponse.json({
     today,
+    qrOrigin: user ? qrOrigin(req.headers.get("host")) : undefined,
     now,
     revision,
     changes: state.changes.filter((c) => staff || c.id === user).slice(0, 100),
@@ -311,6 +420,7 @@ function response(state: State, user: string, cookie = "", logout = false) {
     });
   return result;
 }
+
 // Streams notify browsers of writes. Each browser fetches only its own view.
 const listeners = new Set<() => void>();
 function changes(signal: AbortSignal) {
@@ -348,10 +458,22 @@ function changes(signal: AbortSignal) {
     },
   });
 }
+
 // Serialize read-modify-write operations in this single Node server.
 let queue = Promise.resolve();
 function request(req: NextRequest) {
-  const result = queue.then(() => handle(req));
+  const result = queue
+    .then(() => handle(req))
+    .catch((err: unknown) => {
+      console.error(
+        "RollCall request failed",
+        err instanceof Error ? err.message : "Unexpected error",
+      );
+      return fail(
+        "The attendance service is unavailable. Please retry shortly.",
+        503,
+      );
+    });
   queue = result.then(
     () => {},
     () => {},

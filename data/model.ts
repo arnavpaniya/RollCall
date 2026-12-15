@@ -30,6 +30,7 @@ export type Roll = {
   records: Record<string, Record<string, Mark>>;
 };
 export type View = Roll & {
+  qrOrigin?: string;
   today: string;
   user: string;
   now: number;
